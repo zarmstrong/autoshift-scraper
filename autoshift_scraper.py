@@ -5,6 +5,7 @@ import re
 import time
 import tempfile
 import stat
+import errno
 from copy import deepcopy
 from datetime import datetime, timezone, timedelta
 from os import path, makedirs
@@ -250,7 +251,9 @@ def scrape_codes(webpage):
             _L.info(" Skipped table %d [%s]: %s", index, context, reason)
             continue
         platform = next((p for h in headings if (p := heading_platform(h))), None)
-        explicit = platform is not None
+        # Broad all-platform context is generic evidence, not a dedicated
+        # single-platform section; it must not tie with PC/console headings.
+        explicit = platform not in (None, "universal")
         if platform is None:
             platform = heading_platform(" ".join(headers))
         # Compatibility for small heading-free legacy callers only. Production
@@ -1053,7 +1056,15 @@ def main(args):
         except FileNotFoundError:
             output_mode = 0o644
         pending.chmod(output_mode)
-        pending.replace(target)
+        try:
+            pending.replace(target)
+        except OSError as error:
+            if error.errno != errno.EBUSY:
+                raise
+            raise OSError(errno.EBUSY,
+                          "Atomic output replacement failed with EBUSY; if the JSON file is a bind mount, "
+                          "mount parent data directory rather than JSON file. File-level mount points "
+                          "cannot be atomically replaced.", str(target)) from error
     finally:
         if pending is not None:
             pending.unlink(missing_ok=True)

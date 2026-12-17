@@ -86,6 +86,8 @@ publication credentials are needed.
   PC. PC emits `steam` and `epic`; Xbox emits `xbox`, PlayStation emits `Playstation`;
   generic sections emit `universal`. Explicit current platform sections outrank
   generic rows for the same game/code. Production configuration has no figure indices.
+  Broad multi-platform/all-platform headings remain generic; named single-platform
+  headings provide the explicit classification, even under an all-platform article title.
   This controls emitted platform mappings, not metadata evidence: generic universal
   rows still supply expiry/reward evidence to the selected platforms, without
   emitting a stale `universal` tuple. Platform-specific source evidence stays scoped
@@ -142,6 +144,14 @@ publication credentials are needed.
   failure aborts replacement. Failures clean up only that invocation's temporary
   file. Concurrent local replacements are last-writer-wins, not freshness-ordered.
   With no credentials, a successful run writes locally.
+- Local output must be a regular file in a writable directory. For container storage,
+  mount the parent data **directory**, not `shiftcodes.json` itself. A file-level bind
+  mount is a kernel mount point and cannot be atomically replaced. `EBUSY` may signal
+  this limit (but does not prove a mount); the scraper reports directory-mount guidance
+  and aborts, preserving the old file and cleaning only its own temporary file. There
+  is no non-atomic in-place fallback. Remote publication may already have succeeded
+  before a local replacement error. The GitHub Actions checkout uses an ordinary
+  data file rather than a file-level bind mount.
 - Publishing reads `shiftcodes.json` from the configured GitHub repository's `main`
   branch once, **before scraping or building a candidate**. If the Contents API omits
   inline data (`encoding="none"` for a large file), one additional Git Blobs API call

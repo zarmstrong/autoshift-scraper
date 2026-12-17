@@ -46,6 +46,26 @@ def test_cached_article_layout_coverage(monkeypatch, filename, game, platforms, 
     assert "selected=" in caplog.text and "skipped=" in caplog.text
 
 
+@pytest.mark.parametrize("title", [
+    "Borderlands 2 SHiFT Codes for PC, Xbox, and PlayStation",
+    "Borderlands 2 SHiFT Codes for All Platforms",
+    "Borderlands 2 Universal SHiFT Codes"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_single_platform_section_outranks_broad_all_platform_article_title(monkeypatch, title, reverse):
+    generic = f"""<h2>Permanent Codes</h2><table>
+    <tr><th>SHiFT Code</th><th>Reward</th></tr>
+    <tr><td>{A}</td><td>Key</td></tr><tr><td>{B}</td><td>Skin</td></tr></table>"""
+    pc = f"""<h2>PC SHiFT Codes</h2><table>
+    <tr><th>SHiFT Code</th><th>Reward</th></tr><tr><td>{A}</td><td>Key</td></tr></table>"""
+    response(monkeypatch, f"<article><h1>{title}</h1>" + (pc + generic if reverse else generic + pc) + "</article>")
+    tables = scraper.scrape_codes(dict(game="Borderlands 2", sourceURL="https://example.invalid/primary"))
+    result = scraper.generateAutoshiftJSON([tables], previous(), True)[0]["codes"]
+    assert {entry["platform"] for entry in result if entry["code"] == A} == {"steam", "epic"}
+    assert {entry["platform"] for entry in result if entry["code"] == B} == {"universal"}
+    assert {(source["platform"], source["platform_explicit"]) for source in tables} == {
+        ("universal", False), ("pc", True)}
+
+
 def test_section_platform_overrides_reused_header_without_positional_config(monkeypatch):
     html = f"""<article><h2>BLTPS PlayStation SHiFT Codes</h2>
     <table><tr><th>Reward</th><th>PC SHiFT Code</th></tr><tr><td>5 Keys</td><td>{A}</td></tr></table>
@@ -956,6 +976,38 @@ def test_concurrent_local_writers_use_distinct_closed_tempfiles_and_atomic_repla
     assert all(not pending.exists() for pending in paths)
     assert all(scraper.valid_baseline(document) for document in observed)
     assert json.loads(output.read_text())[0]["codes"][0]["reward"] == "writer-b"
+
+
+@pytest.mark.parametrize("error_name", ["EBUSY", "EACCES", "ENOSPC"])
+def test_atomic_replace_os_errors_preserve_target_with_busy_mount_guidance(monkeypatch, tmp_path, error_name):
+    import errno
+    import stat
+    primary = [table([row()])]
+    isolated_main(monkeypatch, tmp_path, previous(), primary)
+    output = tmp_path / "data/shiftcodes.json"
+    output.chmod(0o640)
+    original = output.read_bytes()
+    unrelated = output.with_name(".shiftcodes.json.another-writer.tmp")
+    unrelated.write_text("another writer's pending bytes")
+    primary[0]["codes"][0]["reward"] = "Updated Skin"
+    failure = OSError(getattr(errno, error_name), "injected replacement failure", str(output))
+    pending_paths = []
+    def fail_replace(pending, target):
+        pending_paths.append(pending.resolve())
+        assert json.loads(pending.read_text())[0]["codes"][0]["reward"] == "Updated Skin"
+        raise failure
+    monkeypatch.setattr(Path, "replace", fail_replace)
+    with pytest.raises(OSError) as raised:
+        scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+    assert raised.value.errno == getattr(errno, error_name)
+    if error_name == "EBUSY":
+        assert "mount parent data directory rather than JSON file" in str(raised.value)
+    else:
+        assert raised.value is failure
+    assert output.read_bytes() == original
+    assert stat.S_IMODE(output.stat().st_mode) == 0o640
+    assert len(pending_paths) == 1 and not pending_paths[0].exists()
+    assert unrelated.read_text() == "another writer's pending bytes"
 
 
 def test_failed_atomic_replace_cleans_only_own_tempfile(monkeypatch, tmp_path):
