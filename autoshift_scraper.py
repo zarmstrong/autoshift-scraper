@@ -187,7 +187,9 @@ def fetch_source_page(url):
             if response is not None:
                 reason += f" (HTTP {response.status_code})"
                 response.close()
-            retryable = isinstance(error, (requests.ConnectionError, requests.Timeout))
+            retryable = isinstance(error, (
+                requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError
+            ))
             retryable = retryable and not isinstance(error, requests.exceptions.SSLError)
             message = (
                 f"Source fetch {display_url}: attempt {attempt}/{SOURCE_FETCH_ATTEMPTS} "
@@ -502,10 +504,11 @@ def carry_forward_previous_codes(autoshift, previous_codes, include_expired):
     return carried
 
 
-def run_migrations_on_shiftfile(shiftfile_path, previous_codes):
+def run_migrations_on_shiftfile(shiftfile_path, previous_codes, *, persist=True):
     """Run migrations against the loaded shiftcodes structure.
 
     Returns the (possibly modified) previous_codes structure and a boolean indicating if a migration was performed.
+    With persist=False, prepare migrations in memory; main writes only after all fetches succeed.
     """
     migration_performed = False
     if not previous_codes:
@@ -521,9 +524,10 @@ def run_migrations_on_shiftfile(shiftfile_path, previous_codes):
         _L.info("Initial migration: setting shiftcodes file version to 1")
         previous_codes[0].setdefault("meta", {})["version"] = "1"
         try:
-            with open(shiftfile_path, "w") as f:
-                json.dump(previous_codes, f, indent=2, default=str)
-            _L.info("Wrote initial version=1 to %s", shiftfile_path)
+            if persist:
+                with open(shiftfile_path, "w") as f:
+                    json.dump(previous_codes, f, indent=2, default=str)
+                _L.info("Wrote initial version=1 to %s", shiftfile_path)
             migration_performed = True
         except Exception as e:
             _L.error("Failed to write initial-version shiftcodes file: %s", e)
@@ -535,9 +539,10 @@ def run_migrations_on_shiftfile(shiftfile_path, previous_codes):
         version = "1"
         previous_codes[0]["meta"]["version"] = "1"
         try:
-            with open(shiftfile_path, "w") as f:
-                json.dump(previous_codes, f, indent=2, default=str)
-            _L.info("Updated version 0.1 to 1 in %s", shiftfile_path)
+            if persist:
+                with open(shiftfile_path, "w") as f:
+                    json.dump(previous_codes, f, indent=2, default=str)
+                _L.info("Updated version 0.1 to 1 in %s", shiftfile_path)
             migration_performed = True
         except Exception as e:
             _L.error("Failed to update version from 0.1 to 1: %s", e)
@@ -570,12 +575,13 @@ def run_migrations_on_shiftfile(shiftfile_path, previous_codes):
         previous_codes[0]["codes"] = filtered
         previous_codes[0].setdefault("meta", {})["version"] = "2"
 
-        # Persist the migrated file back to disk
+        # Direct callers still persist by default; main defers this until the final write.
         try:
-            with open(shiftfile_path, "w") as f:
-                json.dump(previous_codes, f, indent=2, default=str)
+            if persist:
+                with open(shiftfile_path, "w") as f:
+                    json.dump(previous_codes, f, indent=2, default=str)
             _L.info(
-                "Migration complete: removed %d invalid codes, set version to 2",
+                "Migration prepared: removed %d invalid codes, set version to 2",
                 removed,
             )
             migration_performed = True
@@ -1035,9 +1041,9 @@ def main(args):
         except:
             previous_codes = None
             pass
-    # Run any migrations on the previous codes file to bring it up to date
+    # Prepare migrations without consuming their publication flag on an aborted fetch.
     previous_codes, migration_performed = run_migrations_on_shiftfile(
-        SHIFTCODESJSONPATH, previous_codes
+        SHIFTCODESJSONPATH, previous_codes, persist=False
     )
 
     # Scrape the source webpage into a normalised Dictionary

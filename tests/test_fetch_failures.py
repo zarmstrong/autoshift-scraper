@@ -93,11 +93,13 @@ def test_parser_errors_are_not_fetch_retries(monkeypatch, name):
     sleep.assert_not_called()
 
 
+@pytest.mark.parametrize("version", [None, "0.1", "1", "2"])
 @pytest.mark.parametrize("failed_source", ["mentalmars.com", "polygon.com", "ign.com", "github.io"])
-def test_main_never_publishes_after_unrecovered_fetch(monkeypatch, tmp_path, failed_source):
+def test_main_never_publishes_after_unrecovered_fetch(monkeypatch, tmp_path, failed_source, version):
     (tmp_path / "data").mkdir()
     output = tmp_path / "data" / "shiftcodes.json"
-    previous = json.dumps([{"meta": {"version": "2"}, "codes": []}])
+    meta = {} if version is None else {"version": version}
+    previous = json.dumps([{"meta": meta, "codes": []}])
     output.write_text(previous)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(scraper, "DIRNAME", str(tmp_path))
@@ -127,3 +129,105 @@ def test_main_never_publishes_after_unrecovered_fetch(monkeypatch, tmp_path, fai
     assert output.read_text() == previous
     assert sum(failed_source in url for url in calls) == 3
     assert delays == [1, 2]
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+def test_response_body_reset_uses_same_retry_budget(monkeypatch, persistent):
+    """Exercise real urllib3 -> Requests exception translation, not a fake GET."""
+    import io
+    from urllib3.response import HTTPResponse
+
+    class ResetBody(io.BytesIO):
+        def read(self, *args, **kwargs):
+            raise ConnectionResetError("offline connection reset during body read")
+
+    calls = []
+    delays = []
+
+    def send(adapter, request, **kwargs):
+        calls.append(kwargs)
+        response = scraper.requests.Response()
+        response.status_code = 200
+        response.url = request.url
+        response.request = request
+        if persistent or len(calls) < 3:
+            response.raw = HTTPResponse(body=ResetBody(), preload_content=False)
+        else:
+            response._content = b"recovered body"
+            response._content_consumed = True
+        return response
+
+    monkeypatch.setattr(scraper.requests.adapters.HTTPAdapter, "send", send)
+    monkeypatch.setattr(time, "sleep", delays.append)
+    if persistent:
+        with pytest.raises(scraper.SourceFetchError, match="ChunkedEncodingError"):
+            scraper.fetch_source_page("https://example.invalid/source")
+    else:
+        response = scraper.fetch_source_page("https://example.invalid/source")
+        assert response.content == b"recovered body"
+    assert len(calls) == 3
+    assert delays == [1, 2]
+    assert all(kwargs["timeout"] == (5, 15) for kwargs in calls)
+
+
+@pytest.mark.parametrize("version", [None, "0.1", "1"])
+def test_failed_scrape_keeps_migration_pending_for_next_success(monkeypatch, tmp_path, version):
+    (tmp_path / "data").mkdir()
+    output = tmp_path / "data" / "shiftcodes.json"
+    meta = {} if version is None else {"version": version}
+    output.write_text(json.dumps([{"meta": meta, "codes": []}]))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(scraper, "DIRNAME", str(tmp_path))
+    monkeypatch.setattr(scraper, "webpages", scraper.webpages[:1])
+    github = Mock()
+    repo = github.return_value.get_repo.return_value
+    repo.get_contents.return_value = SimpleNamespace(path="shiftcodes.json", sha="unused-sha")
+    monkeypatch.setattr(scraper, "Github", github)
+    failing = True
+
+    def get(url, **kwargs):
+        if failing and "polygon.com" in url:
+            raise scraper.requests.ConnectionError("offline failure")
+        response = scraper.requests.Response()
+        response.status_code = 200
+        response._content = b"<html><body>No new codes</body></html>"
+        response._content_consumed = True
+        return response
+
+    monkeypatch.setattr(scraper.requests, "get", get)
+    monkeypatch.setattr(time, "sleep", lambda delay: None)
+    args = SimpleNamespace(user="unused", repo="unused", token="unused")
+    with pytest.raises(scraper.SourceFetchError):
+        scraper.main(args)
+    github.assert_not_called()
+    failing = False
+    scraper.main(args)
+    github.assert_called_once_with("unused")
+    repo.update_file.assert_called_once()
+    assert repo.update_file.call_args.args[1] == "migrated shiftcodes file"
+    published = json.loads(repo.update_file.call_args.args[2])
+    assert published[0]["meta"]["version"] == "2"
+    assert published[0]["meta"]["newcodecount"] == 0
+
+
+@pytest.mark.parametrize("version", [None, "0.1", "1"])
+@pytest.mark.parametrize("persist", [True, False])
+def test_migration_direct_call_persistence_compatibility(tmp_path, version, persist):
+    output = tmp_path / "legacy.json"
+    meta = {} if version is None else {"version": version}
+    valid = "AAAAA-BBBBB-CCCCC-DDDDD-EEEEE"
+    previous = [{"meta": meta, "codes": [{"code": valid.lower()}, {"code": "invalid"}]}]
+    original = json.dumps(previous)
+    output.write_text(original)
+    if persist:
+        # Omit the new keyword: existing direct callers still write their migration.
+        migrated, performed = scraper.run_migrations_on_shiftfile(output, previous)
+    else:
+        migrated, performed = scraper.run_migrations_on_shiftfile(output, previous, persist=False)
+    assert performed is True
+    assert migrated[0]["meta"]["version"] == "2"
+    assert migrated[0]["codes"] == [{"code": valid}]
+    if persist:
+        assert json.loads(output.read_text()) == migrated
+    else:
+        assert output.read_text() == original
