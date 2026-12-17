@@ -4,6 +4,7 @@ import json, base64
 import re
 import time
 import tempfile
+import stat
 from datetime import datetime, timezone, timedelta
 from os import path, makedirs
 from pathlib import Path
@@ -1033,6 +1034,11 @@ def main(args):
             handle.write(serialized)
         # Closed before replacement; concurrent local invocations use separate
         # files. Readers see complete JSON, with last replacement winning.
+        try:
+            output_mode = stat.S_IMODE(target.stat().st_mode)
+        except FileNotFoundError:
+            output_mode = 0o644
+        pending.chmod(output_mode)
         pending.replace(target)
     finally:
         if pending is not None:

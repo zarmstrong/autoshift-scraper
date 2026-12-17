@@ -783,6 +783,61 @@ def test_failed_publish_keeps_baseline_for_retry(monkeypatch, tmp_path):
     assert json.loads(output.read_text())[0]["codes"][0]["reward"] == "Corrected Skin"
 
 
+@pytest.mark.parametrize("mode", [0o644, 0o640])
+def test_atomic_replacement_preserves_existing_posix_mode(monkeypatch, tmp_path, mode):
+    import stat
+    primary = [table([row()])]
+    isolated_main(monkeypatch, tmp_path, previous(), primary)
+    output = tmp_path / "data/shiftcodes.json"
+    output.chmod(mode)
+    primary[0]["codes"][0]["reward"] = "Updated Skin"
+    scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+    assert json.loads(output.read_text())[0]["codes"][0]["reward"] == "Updated Skin"
+    assert stat.S_IMODE(output.stat().st_mode) == mode
+
+
+def test_new_atomic_output_has_public_read_mode(monkeypatch, tmp_path):
+    import stat
+    isolated_main(monkeypatch, tmp_path, previous(), [table([row()])])
+    output = tmp_path / "data/shiftcodes.json"
+    output.unlink()
+    scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+    assert scraper.valid_baseline(json.loads(output.read_text()))
+    assert stat.S_IMODE(output.stat().st_mode) == 0o644
+
+
+def test_failed_tempfile_mode_change_preserves_target_and_cleans_only_own_file(monkeypatch, tmp_path):
+    primary = [table([row()])]
+    isolated_main(monkeypatch, tmp_path, previous(), primary)
+    output = tmp_path / "data/shiftcodes.json"
+    output.chmod(0o640)
+    original = output.read_bytes()
+    unrelated = output.with_name(".shiftcodes.json.another-writer.tmp")
+    unrelated.write_text("another writer's pending bytes")
+    primary[0]["codes"][0]["reward"] = "Updated Skin"
+    pending_paths = []
+    def fail_chmod(pending, mode, **kwargs):
+        pending_paths.append(pending.resolve())
+        assert pending.parent.resolve() == output.parent.resolve()
+        assert mode == 0o640
+        assert json.loads(pending.read_text())[0]["codes"][0]["reward"] == "Updated Skin"
+        raise OSError("offline chmod failure")
+    monkeypatch.setattr(Path, "chmod", fail_chmod)
+    original_replace = Path.replace
+    replacements = []
+    def replace(pending, target):
+        replacements.append((pending, target))
+        return original_replace(pending, target)
+    monkeypatch.setattr(Path, "replace", replace)
+    with pytest.raises(OSError, match="offline chmod failure"):
+        scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+    assert replacements == []
+    assert len(pending_paths) == 1 and not pending_paths[0].exists()
+    assert output.read_bytes() == original
+    assert output.stat().st_mode & 0o7777 == 0o640
+    assert unrelated.read_text() == "another writer's pending bytes"
+
+
 def test_concurrent_local_writers_use_distinct_closed_tempfiles_and_atomic_replacements(monkeypatch, tmp_path):
     import tempfile
     import threading

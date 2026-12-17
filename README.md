@@ -130,7 +130,10 @@ publication credentials are needed.
   counts do not trigger commits. Corrections publish even with zero newly discovered codes.
   Failed publication leaves the local baseline intact for retry; final local writes
   use a securely created, unique temporary file in the target directory, closed
-  before atomic replacement. Failures clean up only that invocation's temporary
+  before atomic replacement. The completed temporary file preserves an existing
+  target's POSIX permission mode, or uses explicit `0644` for new public-code output;
+  the process umask is never changed. Ownership and ACLs are not mirrored. A mode-setting
+  failure aborts replacement. Failures clean up only that invocation's temporary
   file. Concurrent local replacements are last-writer-wins, not freshness-ordered.
   With no credentials, a successful run writes locally.
 - Publishing reads `shiftcodes.json` from the configured GitHub repository's `main`
