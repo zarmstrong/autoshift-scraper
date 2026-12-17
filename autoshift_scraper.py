@@ -5,6 +5,7 @@ import re
 import time
 import tempfile
 import stat
+from copy import deepcopy
 from datetime import datetime, timezone, timedelta
 from os import path, makedirs
 from pathlib import Path
@@ -268,7 +269,10 @@ def scrape_codes(webpage):
             cells = tr.find_all("td", recursive=False)
             if not cells or tr is table.find("tr"):
                 continue
-            parsed = dict(zip(headers, (c.get_text(" ", strip=True) for c in cells)))
+            parsed = {header: (cell.get_text("", strip=False).strip()
+                               if "code" in remap_dict_keys({header: None})
+                               else cell.get_text(" ", strip=True))
+                      for header, cell in zip(headers, cells)}
             parsed = cleanse_codes([parsed])[0]
             parsed["expired"] = (parsed["expired"] or tr.find(["s", "strike", "del"]) is not None
                                  or section_is_expired(headings))
@@ -390,7 +394,7 @@ def merge_metadata(rows):
     merged = expiry_metadata(*rows)
     reward_row = next((r for r in rows if useful_text(r.get("reward"))), rows[0])
     merged["reward"] = reward_row.get("reward") or "Unknown"
-    expiry_row = next((r for r in rows if r.get("expires") == merged["expires"] and parse_expiry(merged["expires"])), None)
+    expiry_row = next((r for r in rows if r.get("expires") == merged["expires"] and useful_text(merged["expires"])), None)
     evidence_row = next((r for r in rows if r.get("expired")), None) if merged["expired"] else None
     origin = expiry_row or evidence_row or reward_row
     merged["link"] = origin.get("link") or rows[0].get("link")
@@ -626,6 +630,14 @@ def merge_candidate_rows(rows):
             for code, group in groups.items()]
 
 
+def list_item_own_content(item):
+    """Exclude nested items without mutating their later parsing or heading context."""
+    content = deepcopy(item)
+    for nested in content.find_all("li"):
+        nested.extract()
+    return content
+
+
 def scrape_polygon_bl4_codes(existing_codes_set):
     url = "https://www.polygon.com/borderlands-4-active-shift-codes-redeem/"
     _L.info("Requesting Polygon BL4 codes: %s", url)
@@ -643,14 +655,15 @@ def scrape_polygon_bl4_codes(existing_codes_set):
                 continue
             if any((games := mentioned_games(h)) and "Borderlands 4" not in games for h in headings):
                 continue
-            text = li.get_text(" ", strip=True)
+            content = list_item_own_content(li)
+            text = content.get_text(" ", strip=True)
             rm = re.search(r"\(([^)]+)\)", text)
             for match in code_re.findall(text):
                 code = match.upper()
                 if code in existing_codes_set:
                     continue
                 codes.append(dict(code=code, reward=rm.group(1).strip() if rm else "Unknown",
-                                  expires="Unknown", expired=li.find(["s", "del", "strike"]) is not None or explicitly_expired(text)))
+                                  expires="Unknown", expired=content.find(["s", "del", "strike"]) is not None or explicitly_expired(text)))
         codes = merge_candidate_rows(codes)
         _L.info("Polygon BL4: %d candidate codes relative to other sources (not newly published codes)", len(codes))
         return codes
@@ -688,7 +701,8 @@ def scrape_ign_bl4_codes(existing_codes_set):
         for node in nodes:
             if node.find_parent(["nav", "aside", "footer"]) or (node.name == "li" and node.find_parent("table")):
                 continue
-            text = node.get_text(" ", strip=True)
+            content = list_item_own_content(node) if node.name == "li" else node
+            text = content.get_text(" ", strip=True)
             matches = code_re.findall(text)
             if not matches:
                 continue
@@ -702,7 +716,7 @@ def scrape_ign_bl4_codes(existing_codes_set):
                     cell.get_text(" ", strip=True) for cell in node.find_all("td", recursive=False)))))
             rm = re.search(r"\(([^)]+)\)", text)
             reward = fields.get("reward") or (rm.group(1).strip() if rm else "Unknown")
-            expired = node.find(["s", "del", "strike"]) is not None
+            expired = content.find(["s", "del", "strike"]) is not None
             expired = expired or explicitly_expired(text) or section_is_expired(headings)
             for match in matches:
                 code = match.upper()

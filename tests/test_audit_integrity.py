@@ -533,6 +533,47 @@ def test_xsmash_does_not_repair_invalid_or_incomplete_dates(monkeypatch, args):
     assert codes[0]["expired"] is False
 
 
+@pytest.mark.parametrize("parser", ["polygon", "ign"])
+@pytest.mark.parametrize("parent", ["active", "expired", "wrapper"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_nested_list_items_keep_code_reward_and_expiration_independent(monkeypatch, parser, parent, reverse):
+    active = f"{A} (3 <span>Golden</span> Keys)"
+    expired = f"<s>{B}</s> (Vault <span>Hunter</span> Skin)"
+    if parent == "wrapper":
+        children = [f"<li>{active}</li>", f"<li>{expired}</li>"]
+        if reverse:
+            children.reverse()
+        body = "<li>Code categories<ul>" + "".join(children) + "</ul></li>"
+    else:
+        own, child = (active, expired) if parent == "active" else (expired, active)
+        nested = f"<ul><li>{child}</li></ul>"
+        body = f"<li>{nested}{own}</li>" if reverse else f"<li>{own}{nested}</li>"
+    rows = parse_status_article(monkeypatch, parser,
+        f"<article><h2>Active Borderlands 4 SHiFT Codes</h2><ul>{body}</ul></article>")
+    assert len(rows) == 2
+    assert {entry["code"]: (entry["reward"], entry["expired"]) for entry in rows} == {
+        A: ("3 Golden Keys", False), B: ("Vault Hunter Skin", True)}
+    baseline = previous()
+    for _ in range(2):
+        tables = [[table(rows)]]
+        merged = scraper.generateAutoshiftJSON(tables, baseline, True)
+        visible = scraper.generateAutoshiftJSON(tables, baseline, False)[0]["codes"]
+        assert [entry["code"] for entry in visible] == [A]
+        baseline = json.loads(json.dumps(merged, default=str))
+
+
+@pytest.mark.parametrize("parser", ["polygon", "ign"])
+def test_nested_list_items_keep_enclosing_expired_section_context(monkeypatch, parser):
+    rows = parse_status_article(monkeypatch, parser, f"""<article>
+    <h2>Expired Borderlands 4 SHiFT Codes</h2><ul>
+    <li>{A} (Key)<ul><li>{B} (Skin)</li></ul></li></ul></article>""")
+    if parser == "polygon":
+        assert rows == []
+    else:
+        assert {entry["code"] for entry in rows} == {A, B}
+        assert all(entry["expired"] for entry in rows)
+
+
 @pytest.mark.parametrize("reverse", [False, True])
 def test_polygon_active_duplicates_merge_strong_metadata_in_both_orders(monkeypatch, reverse):
     weak = f"<li>{A}</li>"
@@ -569,6 +610,31 @@ def test_secondary_stands_alone_with_game_scoped_identity_and_provenance(monkeyp
     bl4 = [c for c in result[0]["codes"] if c["game"] == "Borderlands 4"]
     assert len(bl4) == 1
     assert bl4[0]["link"] == "https://www.ign.com/wikis/borderlands-4/Borderlands_4_SHiFT_Codes"
+
+
+@pytest.mark.parametrize("source_expiry,marked,selected_expiry,origin", [
+    ("Never", False, "Never", "ign"),
+    ("Sept 11", False, "Sept 11", "ign"),
+    ("Unknown", False, "Unknown", "primary"),
+    ("???", False, "Unknown", "primary"),
+    ("Unknown", True, "Unknown", "ign"),
+    ("Never", True, "Never", "ign")])
+def test_selected_expiry_provenance_includes_non_date_evidence_without_weak_link_takeover(
+        monkeypatch, tmp_path, source_expiry, marked, selected_expiry, origin):
+    parse_ign = scraper.scrape_ign_bl4_codes
+    code_html = f"<s>{A}</s>" if marked else A
+    response(monkeypatch, f"""<h2>Active Borderlands 4 SHiFT Codes</h2><table>
+    <tr><th>SHiFT Code</th><th>Reward</th><th>Expires</th></tr>
+    <tr><td>{code_html}</td><td>Unknown</td><td>{source_expiry}</td></tr></table>""")
+    primary = [table([dict(row(), reward="Primary Reward")])]
+    result = isolated_main(monkeypatch, tmp_path, previous(), primary,
+                           {"scrape_ign_bl4_codes": parse_ign})
+    assert len(result[0]["codes"]) == 1
+    merged = result[0]["codes"][0]
+    assert (merged["reward"], merged["expires"], merged["expired"]) == (
+        "Primary Reward", selected_expiry, marked)
+    assert merged["link"] == ("https://www.ign.com/wikis/borderlands-4/Borderlands_4_SHiFT_Codes"
+                              if origin == "ign" else primary[0]["sourceURL"])
 
 
 def test_main_merges_later_metadata_before_deduplication(monkeypatch, tmp_path):
@@ -998,6 +1064,30 @@ def test_cached_excerpt_main_reconciliation_against_published_history(monkeypatc
     assert all(re.fullmatch(r"[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}", e["code"]) for e in rows)
     assert result[0]["meta"]["version"] == "2"
     assert len(seen) == len(set(seen)) == 9
+
+
+@pytest.mark.parametrize("code_html,valid", [
+    ("AAAAA-<span>BBBBB</span>-CCCCC-DDDDD-EEEEE", True),
+    ("<b>AAAAA-</b><span>BBBBB</span>-CCCCC-DDDDD-<a>EEEEE</a>", True),
+    (" \nAAAAA-<span>BBBBB</span>-CCCCC-DDDDD-EEEEE\n ", True),
+    ("AAAAA- <span>BBBBB</span>-CCCCC-DDDDD-EEEEE", False),
+    ("AAAAA-<span> BBBBB</span>-CCCCC-DDDDD-EEEEE", False),
+    ("AAAAA-<span>BBBBB </span>-CCCCC-DDDDD-EEEEE", False),
+    ("AAAAA-BB BBB-CCCCC-DDDDD-EEEEE", False)])
+def test_mentalmars_inline_code_markup_preserves_literal_text_and_reward_spacing(monkeypatch, code_html, valid):
+    response(monkeypatch, f"""<article><h2>Borderlands 4 Active SHiFT Codes</h2>
+    <table><tr><th>Borderlands 4 SHiFT Code</th><th>Reward</th></tr>
+    <tr><td>{code_html}</td><td>3 <span>Golden</span> Keys</td></tr></table></article>""")
+    tables = scraper.scrape_codes(scraper.webpages[0])
+    parsed = tables[0]["codes"][0]
+    assert parsed["reward"] == "3 Golden Keys"
+    if valid:
+        assert parsed["code"] == A
+    else:
+        assert scraper.canonical_code(parsed["code"]) is None
+    result = scraper.generateAutoshiftJSON([tables], previous(), True)
+    assert [entry["code"] for entry in result[0]["codes"]] == ([A] if valid else [])
+    assert result[0]["meta"]["newcodecount"] == int(valid)
 
 
 def test_direct_cells_strikes_no_tbody(monkeypatch):

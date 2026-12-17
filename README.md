@@ -92,12 +92,16 @@ publication credentials are needed.
   to its platform (Xbox-only metadata does not spread to an explicit PC sibling).
 - Output codes are uppercase, trimmed and strict five groups of five alphanumeric
   characters. Rows are merged before tuple deduplication (`game`, `code`, `platform`).
+  MentalMars code cells concatenate inline text without inserting separators;
+  actual internal whitespace remains invalid. Reward cells keep human-readable spacing.
   Shared codes can belong to multiple games. Archive history and new-code counts
   use game/code identity, not platform expansion or source candidate counts.
 - BL4 supplements work without a MentalMars table. Matching records remain available
   for metadata improvement. IGN section-wide expired labels and reward cells are
   parsed; Polygon does not import expired-section fallback lists as active. xsmash's
   seventh `createDate` argument is subtracted as an hours offset, matching its helper.
+  Polygon and IGN list items use only their own text and strikes, excluding nested
+  items; nested child codes are parsed separately with their own reward/status.
 - MentalMars explicit expiration-status columns are combined with strikes and
   section status, never overwritten by an unstruck row. MentalMars, IGN and Polygon
   use the nearest unambiguous Active/Expired/Not expired heading; mixed-status titles
@@ -116,7 +120,9 @@ publication credentials are needed.
   `Sept 11`, `???` and `Dec 15, 2026 ?` remain ambiguous; no year/date is invented.
   These are source designations, **not verified redemption results**.
 - Each record's existing `link` identifies the selected date/expiration evidence,
-  otherwise its reward source. One link cannot represent every contributor to a
+  including retained `Never` or meaningful ambiguous expiry text; otherwise it uses
+  positive expiration-flag evidence, then the reward source. `Unknown`/`???` expiry
+  placeholders do not take over a known reward's origin. One link cannot represent every contributor to a
   merged record. Attribution retains MentalMars and names the BL4 contributors.
 - After successful fetching, absent game/code pairs carry forward. For pairs with
   an authoritative mapping observed this run, stale platform variants are replaced,
