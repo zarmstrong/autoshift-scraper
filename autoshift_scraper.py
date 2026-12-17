@@ -2,9 +2,11 @@ import requests
 from bs4 import BeautifulSoup
 import json, base64
 import re
+import time
 from datetime import datetime, timezone
 from os import path, makedirs
 from pathlib import Path
+from urllib.parse import urlsplit
 
 try:
     from github import Github
@@ -149,14 +151,61 @@ def cleanse_codes(codes):
     return clean_codes
 
 
+SOURCE_FETCH_TIMEOUT = (5, 15)
+SOURCE_FETCH_BACKOFF = (1, 2)
+SOURCE_FETCH_ATTEMPTS = len(SOURCE_FETCH_BACKOFF) + 1
+
+
+class SourceFetchError(RuntimeError):
+    """An unrecovered source fetch: never publish a partial scrape."""
+
+
+def fetch_source_page(url):
+    """One retry layer: three attempts, with at most 1s then 2s backoff.
+
+    Only connection errors and timeouts are retried, not TLS or HTTP errors.
+    Timeouts bound connect/read inactivity, not total elapsed request time.
+    """
+    source = urlsplit(url)
+    # Do not log userinfo, query strings, fragments, or raw request exceptions.
+    display_url = source._replace(
+        netloc=source.hostname or "", query="", fragment=""
+    ).geturl()
+    _L.info("Requesting source page: %s", display_url)
+    for attempt in range(1, SOURCE_FETCH_ATTEMPTS + 1):
+        response = None
+        try:
+            response = requests.get(
+                url,
+                timeout=SOURCE_FETCH_TIMEOUT,
+                headers={"User-Agent": "autoshift-scraper/1.0"},
+            )
+            response.raise_for_status()
+            return response
+        except requests.RequestException as error:
+            reason = type(error).__name__
+            if response is not None:
+                reason += f" (HTTP {response.status_code})"
+                response.close()
+            retryable = isinstance(error, (requests.ConnectionError, requests.Timeout))
+            retryable = retryable and not isinstance(error, requests.exceptions.SSLError)
+            message = (
+                f"Source fetch {display_url}: attempt {attempt}/{SOURCE_FETCH_ATTEMPTS} "
+                f"failed ({reason})"
+            )
+            if not retryable or attempt == SOURCE_FETCH_ATTEMPTS:
+                message += "; not publishing incomplete scrape results"
+                _L.error("%s", message)
+                raise SourceFetchError(message) from None
+            delay = SOURCE_FETCH_BACKOFF[attempt - 1]
+            _L.warning("%s; retrying in %ss", message, delay)
+            time.sleep(delay)
+    raise AssertionError("unreachable: source-fetch attempt limit must be positive")
+
+
 def scrape_codes(webpage):
-    _L.info(
-        "Requesting webpage for "
-        + webpage.get("game")
-        + ": "
-        + webpage.get("sourceURL")
-    )
-    r = requests.get(webpage.get("sourceURL"))
+    _L.info("Requesting webpage for %s", webpage.get("game"))
+    r = fetch_source_page(webpage.get("sourceURL"))
     # record the time we scraped the URL
     scrapedDateAndTime = datetime.now(timezone.utc)
     _L.info(" Collected at: " + str(scrapedDateAndTime))
@@ -581,10 +630,7 @@ def scrape_polygon_bl4_codes(existing_codes_set):
     try:
         _L.info("Requesting Polygon BL4 codes: " + url)
         # add a simple user-agent to reduce chance of being blocked
-        r = requests.get(
-            url, timeout=15, headers={"User-Agent": "autoshift-scraper/1.0"}
-        )
-        r.raise_for_status()
+        r = fetch_source_page(url)
         soup = BeautifulSoup(r.content, "html.parser")
 
         # 1) Try the exact id-based approach first (legacy)
@@ -683,6 +729,8 @@ def scrape_polygon_bl4_codes(existing_codes_set):
             duplicates_inpage,
         )
         return codes
+    except SourceFetchError:
+        raise
     except Exception as e:
         _L.error(f"Polygon BL4: Error scraping codes: {e}")
         return []
@@ -701,10 +749,7 @@ def scrape_ign_bl4_codes(existing_codes_set):
     # always log intent to request before doing the network call so the entry appears in logs
     _L.info("Requesting IGN BL4 codes: " + url)
     try:
-        r = requests.get(
-            url, timeout=15, headers={"User-Agent": "autoshift-scraper/1.0"}
-        )
-        r.raise_for_status()
+        r = fetch_source_page(url)
         soup = BeautifulSoup(r.content, "html.parser")
 
         code_re = re.compile(r"([A-Za-z0-9]{5}(?:-[A-Za-z0-9]{5}){4})")
@@ -786,6 +831,8 @@ def scrape_ign_bl4_codes(existing_codes_set):
                 len(r.content or b""),
             )
         return codes
+    except SourceFetchError:
+        raise
     except Exception as e:
         _L.error(f"IGN BL4: Error scraping codes: {e}")
         return []
@@ -800,10 +847,7 @@ def scrape_xsmash_codes(existing_codes_set):
     url = "https://xsmashx88x.github.io/bl4shiftcodes/"
     try:
         _L.info("Requesting xsmashx88x Shift-Codes page: " + url)
-        r = requests.get(
-            url, timeout=15, headers={"User-Agent": "autoshift-scraper/1.0"}
-        )
-        r.raise_for_status()
+        r = fetch_source_page(url)
         text = r.text
 
         array_names = ("GOLD_KEYS_DATA", "SKINS_DATA")
@@ -929,6 +973,8 @@ def scrape_xsmash_codes(existing_codes_set):
             duplicates_inpage,
         )
         return candidates
+    except SourceFetchError:
+        raise
     except Exception as e:
         _L.error(f"xsmash parser: Error scraping codes: {e}")
         return []

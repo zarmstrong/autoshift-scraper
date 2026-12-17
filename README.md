@@ -40,6 +40,30 @@ python ./autoshift_scraper.py --user GITHUB_USERNAME --repo GITHUB_REPOSITORY_NA
 python ./autoshift_scraper.py --schedule 5 # redeem every 5 hours
 ```
 
+## Source fetch failures
+
+All source-page GETs (MentalMars, Polygon, IGN and xsmash) share one fetch
+helper with explicit **5-second connect** and **15-second read inactivity**
+timeouts and `User-Agent: autoshift-scraper/1.0`. A connection error or timeout
+gets **at most 3 total attempts**, waiting **1 second then 2 seconds** between
+attempts (3 seconds total backoff). There is no additional retry adapter.
+TLS errors, HTTP errors (including 429 and 5xx), invalid URLs and redirect-limit
+errors fail immediately; they are not retried. Parsing never triggers a fetch
+retry. These are Requests inactivity timeouts, not a total wall-clock deadline;
+DNS resolution and a server that keeps sending data can take longer.
+
+An unrecovered fetch from **any** source raises `SourceFetchError`, stops the
+run unsuccessfully and prevents publishing partial scrape results. This includes
+the supplementary BL4 sources, which previously swallowed request failures.
+Their existing best-effort parser-error/empty-page behavior is unchanged, as are
+the output schema and carry-forward logic. Fetch diagnostics identify the source,
+attempt and exception type (plus HTTP status when available), without logging
+URL userinfo, query strings, fragments or raw request exception messages.
+
+`python -m pytest tests/ -q` runs the regression tests entirely offline, using
+fixture responses, patched HTTP calls and fake sleeps. No source requests or
+publication credentials are needed.
+
 ## Docker Use
 
 The following docker environment variables are in use: 
