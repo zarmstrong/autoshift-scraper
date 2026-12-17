@@ -98,6 +98,10 @@ publication credentials are needed.
   for metadata improvement. IGN section-wide expired labels and reward cells are
   parsed; Polygon does not import expired-section fallback lists as active. xsmash's
   seventh `createDate` argument is subtracted as an hours offset, matching its helper.
+- MentalMars explicit expiration-status columns are combined with strikes and
+  section status, never overwritten by an unstruck row. MentalMars, IGN and Polygon
+  use the nearest unambiguous Active/Expired/Not expired heading; mixed-status titles
+  are neutral, and neutral year/cosmetic subheadings inherit their enclosing status.
 - Explicit expired sections/strikes (including MentalMars section headings),
   previous expired flags (including manual marks),
   and past unambiguous dates are not undone by active-list appearances or `Unknown`.
@@ -120,13 +124,21 @@ publication credentials are needed.
   a source miss cannot erase their history. Empty/parser-failure pages remain
   best-effort, whereas any unrecovered **fetch** failure aborts output/publication.
 - Publication compares meaningful record fields, including corrected platform,
-  reward, expiry, expired flag, archive history and link, independent of order and
-  duplicate canonical records. Generated timestamps and diagnostic/new-code counts
-  do not trigger commits. Corrections publish even with zero newly discovered codes.
+  reward, expiry, expired flag, archive history and link, independent of record order.
+  Raw code spelling and duplicate counts remain significant so canonicalization and
+  duplicate-tuple cleanup publish once. Generated timestamps and diagnostic/new-code
+  counts do not trigger commits. Corrections publish even with zero newly discovered codes.
   Failed publication leaves the local baseline intact for retry; final local writes
-  use atomic replacement. With no credentials, a successful run writes locally.
+  use a securely created, unique temporary file in the target directory, closed
+  before atomic replacement. Failures clean up only that invocation's temporary
+  file. Concurrent local replacements are last-writer-wins, not freshness-ordered.
+  With no credentials, a successful run writes locally.
 - Publishing reads `shiftcodes.json` from the configured GitHub repository's `main`
-  branch once, **before scraping or building a candidate**. The decoded remote JSON
+  branch once, **before scraping or building a candidate**. If the Contents API omits
+  inline data (`encoding="none"` for a large file), one additional Git Blobs API call
+  retrieves the exact frozen SHA, requiring a valid base64 body. No moving raw ref
+  or download URL is used. Small files retain the normal decoded-content path.
+  The nine data-site fetches are unchanged. The decoded remote JSON
   is validated and supplies the authoritative baseline for migrations, metadata and
   archive history, new-code counts, carry-forward and semantic comparison. A prior
   local preview or stale/missing/corrupt local file cannot suppress a remote correction

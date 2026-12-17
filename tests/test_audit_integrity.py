@@ -97,6 +97,68 @@ def fake_publisher(monkeypatch, baseline, sha="inert"):
     return github, remote
 
 
+def large_remote_content_file():
+    """Real SDK object for Contents API's >1 MB inline-content response."""
+    from github.ContentFile import ContentFile
+    return ContentFile(SimpleNamespace(is_not_lazy=False), {}, {
+        "encoding": "none", "content": "", "sha": "frozen-large-blob", "path": "shiftcodes.json"
+    }, completed=True)
+
+
+def test_large_remote_baseline_uses_frozen_git_blob_before_sources(monkeypatch, tmp_path):
+    import base64
+    baseline = isolated_main(monkeypatch, tmp_path, previous(), [table([row()])])
+    output = tmp_path / "data/shiftcodes.json"
+    github, remote = fake_publisher(monkeypatch, baseline)
+    contents = large_remote_content_file()
+    with pytest.raises(AssertionError):
+        _ = contents.decoded_content
+    remote.get_contents.return_value = contents
+    remote.get_git_blob.return_value = SimpleNamespace(
+        encoding="base64", content=base64.encodebytes(json.dumps(baseline).encode()).decode())
+    events = []
+    remote.get_git_blob.side_effect = lambda sha: events.append(("blob", sha)) or remote.get_git_blob.return_value
+    def scrape(page):
+        assert events == [("blob", "frozen-large-blob")]
+        return [table([dict(row(), reward="Corrected Skin")])] if page["game"] == "Borderlands 4" else []
+    monkeypatch.setattr(scraper, "scrape_codes", scrape)
+    scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
+    remote.get_contents.assert_called_once_with("shiftcodes.json", ref="main")
+    remote.get_git_blob.assert_called_once_with("frozen-large-blob")
+    remote.update_file.assert_called_once()
+    assert remote.update_file.call_args.args[0] == "shiftcodes.json"
+    assert remote.update_file.call_args.args[3] == "frozen-large-blob"
+    assert json.loads(output.read_text())[0]["codes"][0]["reward"] == "Corrected Skin"
+
+
+@pytest.mark.parametrize("failure", ["read-error", "wrong-encoding", "bad-base64", "bad-json", "bad-baseline"])
+def test_large_remote_blob_failures_abort_before_sources_or_writes(monkeypatch, tmp_path, failure):
+    import base64
+    baseline = isolated_main(monkeypatch, tmp_path, previous(), [table([row()])])
+    output = tmp_path / "data/shiftcodes.json"
+    original = output.read_bytes()
+    _, remote = fake_publisher(monkeypatch, baseline)
+    remote.get_contents.return_value = large_remote_content_file()
+    payload = {"bad-json": b"not json", "bad-baseline": b"[]"}.get(failure, json.dumps(baseline).encode())
+    remote.get_git_blob.return_value = SimpleNamespace(
+        encoding="none" if failure == "wrong-encoding" else "base64",
+        content="not!base64" if failure == "bad-base64" else base64.encodebytes(payload).decode())
+    if failure == "read-error":
+        remote.get_git_blob.side_effect = RuntimeError("offline blob read failure")
+    fetches = []
+    for name in ["scrape_codes", "scrape_polygon_bl4_codes", "scrape_ign_bl4_codes", "scrape_xsmash_codes"]:
+        fetch = Mock(return_value=[])
+        fetches.append(fetch)
+        monkeypatch.setattr(scraper, name, fetch)
+    with pytest.raises((RuntimeError, ValueError), match="baseline"):
+        scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
+    remote.get_git_blob.assert_called_once_with("frozen-large-blob")
+    for fetch in fetches:
+        fetch.assert_not_called()
+    remote.update_file.assert_not_called()
+    assert output.read_bytes() == original
+
+
 def test_local_preview_does_not_consume_remote_correction(monkeypatch, tmp_path):
     old = dict(row(), game="Borderlands 4", platform="universal", type="shift",
                archived="2019-01-01", link="https://example.invalid/primary")
@@ -363,6 +425,19 @@ def test_unseen_carried_codes_age_out_without_mutating_history():
     assert active[0]["codes"] == []
 
 
+@pytest.mark.parametrize("status,explicit", [
+    ("Yes", True), ("true", True), ("1", True), ("no", False), ("false", False), ("0", False)])
+@pytest.mark.parametrize("context", ["active", "struck", "expired-section"])
+def test_mentalmars_explicit_status_combines_with_row_and_section_evidence(monkeypatch, status, explicit, context):
+    heading = "Expired SHiFT Codes" if context == "expired-section" else "Active SHiFT Codes"
+    code = f"<s>{A}</s>" if context == "struck" else A
+    response(monkeypatch, f"""<article><h1>Borderlands 4</h1><h2>{heading}</h2>
+    <table><tr><th>SHiFT Code</th><th>Reward</th><th>Expired</th></tr>
+    <tr><td>{code}</td><td>Skin</td><td>{status}</td></tr></table></article>""")
+    tables = scraper.scrape_codes(scraper.webpages[0])
+    assert tables[0]["codes"][0]["expired"] is (explicit or context != "active")
+
+
 @pytest.mark.parametrize("heading,expected", [
     ("Expired SHiFT Codes", True), ("Not expired SHiFT Codes", False)])
 def test_mentalmars_section_expiration_applies_to_unstruck_unknown_rows(monkeypatch, heading, expected):
@@ -376,6 +451,48 @@ def test_mentalmars_section_expiration_applies_to_unstruck_unknown_rows(monkeypa
     assert result[0]["codes"][0]["expired"] is expected
     active = scraper.generateAutoshiftJSON([tables], previous(), False)[0]["codes"]
     assert len(active) == (0 if expected else 1)
+
+
+def parse_status_article(monkeypatch, parser, html):
+    response(monkeypatch, html)
+    if parser == "mentalmars":
+        return [code for source in scraper.scrape_codes(scraper.webpages[0]) for code in source["codes"]]
+    return getattr(scraper, "scrape_" + parser + "_bl4_codes")(set())
+
+
+@pytest.mark.parametrize("parser", ["mentalmars", "ign", "polygon"])
+@pytest.mark.parametrize("parent,child,expected", [
+    ("Active and Expired SHiFT Codes", "Active Codes", False),
+    ("Active and Expired SHiFT Codes", "Expired Codes", True),
+    ("Active and Expired SHiFT Codes", "Cosmetic Codes", False),
+    ("Expired SHiFT Codes", "Active Codes", False),
+    ("Expired SHiFT Codes", "2026 Cosmetic Codes", True),
+    ("Expired SHiFT Codes", "Not expired Codes", False),
+    ("Expired SHiFT Codes", "Never expired Codes", False)])
+def test_nearest_unambiguous_section_status_overrides_mixed_or_broader_headings(monkeypatch, parser, parent, child, expected):
+    rows = parse_status_article(monkeypatch, parser, f"""<article>
+    <h1>Borderlands 4 {parent}</h1><h2>{child}</h2><h3>Bonus Cosmetics</h3>
+    <table><tr><th>SHiFT Code</th><th>Reward</th></tr><tr><td>{A}</td><td>Skin</td></tr></table>
+    <ul><li>{B} (Skin)</li></ul></article>""")
+    if parser == "polygon" and expected:
+        assert rows == []
+    else:
+        assert rows
+        assert all(entry["expired"] is expected for entry in rows)
+
+
+@pytest.mark.parametrize("parser", ["mentalmars", "ign", "polygon"])
+def test_section_status_stays_inside_sibling_heading_hierarchy(monkeypatch, parser):
+    def section(code):
+        return f"""<table><tr><th>SHiFT Code</th><th>Reward</th></tr>
+        <tr><td>{code}</td><td>Skin</td></tr></table><ul><li>{code} (Skin)</li></ul>"""
+    html = ("<article><h1>Borderlands 4 Active and Expired SHiFT Codes</h1>"
+            "<h2>Expired Codes</h2><h3>2025 Cosmetics</h3>" + section(A)
+            + "<h2>Active Codes</h2><h3>2026 Cosmetics</h3>" + section(B)
+            + "<h2>Expired Codes</h2><h3>Bonus Cosmetics</h3>" + section(C) + "</article>")
+    rows = parse_status_article(monkeypatch, parser, html)
+    actual = {entry["code"]: entry["expired"] for entry in rows}
+    assert actual == ({B: False} if parser == "polygon" else {A: True, B: False, C: True})
 
 
 def test_ign_section_expiration_and_actual_reward_columns(monkeypatch):
@@ -501,11 +618,11 @@ def test_main_publishes_semantic_corrections_without_new_codes(monkeypatch, tmp_
     assert all(c[field] == value for c in payload[0]["codes"])
 
 
-def test_main_does_not_publish_timestamp_order_or_canonical_duplicate_only_changes(monkeypatch, tmp_path):
+def test_main_does_not_publish_timestamp_or_order_only_changes(monkeypatch, tmp_path):
     primary = [table([row(), row(B)])]
     baseline = isolated_main(monkeypatch, tmp_path, previous(), primary)
     baseline[0]["codes"].reverse()
-    baseline[0]["codes"].append(dict(baseline[0]["codes"][0], code=" " + B.lower() + " "))
+    # Review round 1: representation/duplicate cleanup is not a timestamp-only change.
     baseline[0]["meta"]["generated"] = {"human": "old heartbeat"}
     output = tmp_path / "data/shiftcodes.json"
     output.write_text(json.dumps(baseline))
@@ -517,6 +634,28 @@ def test_main_does_not_publish_timestamp_order_or_canonical_duplicate_only_chang
     primary[0]["codes"][0]["reward"] = "Corrected reward"
     scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
     github.return_value.get_repo.return_value.update_file.assert_called_once()
+
+
+@pytest.mark.parametrize("corruption", ["trailing-space", "lowercase", "duplicate-tuple"])
+def test_main_publishes_representation_cleanup_once_then_skips_unchanged(monkeypatch, tmp_path, corruption):
+    primary = [table([row(), row(B)])]
+    baseline = isolated_main(monkeypatch, tmp_path, previous(), primary)
+    if corruption == "duplicate-tuple":
+        baseline[0]["codes"].append(copy.deepcopy(baseline[0]["codes"][0]))
+    else:
+        baseline[0]["codes"][0]["code"] = A + " " if corruption == "trailing-space" else A.lower()
+    _, remote = fake_publisher(monkeypatch, baseline)
+    scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
+    remote.update_file.assert_called_once()
+    payload = json.loads(remote.update_file.call_args.args[2])
+    assert len(payload[0]["codes"]) == 2
+    assert {entry["code"] for entry in payload[0]["codes"]} == {A, B}
+    assert payload[0]["meta"]["newcodecount"] == 0
+    # Emulate the completed publication, then run with the identical sources.
+    remote.get_contents.return_value = SimpleNamespace(
+        decoded_content=json.dumps(payload).encode(), path="shiftcodes.json", sha="after-cleanup")
+    scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
+    assert remote.update_file.call_count == 1
 
 
 @pytest.mark.parametrize("content", [None, "", "not json", "[]", '[null]', '{"codes":[]}'])
@@ -642,6 +781,80 @@ def test_failed_publish_keeps_baseline_for_retry(monkeypatch, tmp_path):
     scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
     assert remote.update_file.call_count == 2
     assert json.loads(output.read_text())[0]["codes"][0]["reward"] == "Corrected Skin"
+
+
+def test_concurrent_local_writers_use_distinct_closed_tempfiles_and_atomic_replacements(monkeypatch, tmp_path):
+    import tempfile
+    import threading
+    baseline = isolated_main(monkeypatch, tmp_path, previous(), [table([row()])])
+    output = tmp_path / "data/shiftcodes.json"
+    monkeypatch.setattr(scraper, "scrape_codes", lambda page: [table([
+        dict(row(), reward=threading.current_thread().name)
+    ])] if page["game"] == "Borderlands 4" else [])
+    original_factory = tempfile.NamedTemporaryFile
+    handles = []
+    def tracked_tempfile(*args, **kwargs):
+        handle = original_factory(*args, **kwargs)
+        handles.append(handle)
+        return handle
+    monkeypatch.setattr(tempfile, "NamedTemporaryFile", tracked_tempfile)
+    original_replace = Path.replace
+    ready = threading.Barrier(2)
+    first_replaced = threading.Event()
+    paths, observed, failures = [], [], []
+    def replace(pending, target):
+        if Path(target).resolve() != output.resolve():
+            return original_replace(pending, target)
+        paths.append(pending.resolve())
+        assert pending.parent.resolve() == output.parent.resolve()
+        assert all(handle.closed for handle in handles if Path(handle.name).resolve() == pending.resolve())
+        observed.append(json.loads(output.read_text()))
+        ready.wait(timeout=5)
+        if threading.current_thread().name == "writer-b":
+            assert first_replaced.wait(timeout=5)
+        result = original_replace(pending, target)
+        observed.append(json.loads(output.read_text()))
+        if threading.current_thread().name == "writer-a":
+            first_replaced.set()
+        return result
+    monkeypatch.setattr(Path, "replace", replace)
+    def run():
+        try:
+            scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+        except BaseException as error:
+            failures.append(error)
+    threads = [threading.Thread(target=run, name=name) for name in ["writer-a", "writer-b"]]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert all(not thread.is_alive() for thread in threads)
+    assert not failures, failures
+    assert len(paths) == len(set(paths)) == 2
+    assert len(handles) == 2 and all(handle.closed for handle in handles)
+    assert all(not pending.exists() for pending in paths)
+    assert all(scraper.valid_baseline(document) for document in observed)
+    assert json.loads(output.read_text())[0]["codes"][0]["reward"] == "writer-b"
+
+
+def test_failed_atomic_replace_cleans_only_own_tempfile(monkeypatch, tmp_path):
+    isolated_main(monkeypatch, tmp_path, previous(), [table([row()])])
+    output = tmp_path / "data/shiftcodes.json"
+    original = output.read_bytes()
+    unrelated = output.with_name(".shiftcodes.json.another-writer.tmp")
+    unrelated.write_text("another invocation's pending bytes")
+    pending_paths = []
+    def fail_replace(pending, target):
+        pending_paths.append(pending.resolve())
+        assert pending.read_text()
+        raise OSError("offline replacement failure")
+    monkeypatch.setattr(Path, "replace", fail_replace)
+    with pytest.raises(OSError, match="offline replacement failure"):
+        scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+    assert len(pending_paths) == 1
+    assert not pending_paths[0].exists()
+    assert output.read_bytes() == original
+    assert unrelated.read_text() == "another invocation's pending bytes"
 
 
 def test_unavailable_publisher_does_not_consume_correction(monkeypatch, tmp_path):

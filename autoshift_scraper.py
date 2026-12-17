@@ -3,6 +3,7 @@ from bs4 import BeautifulSoup
 import json, base64
 import re
 import time
+import tempfile
 from datetime import datetime, timezone, timedelta
 from os import path, makedirs
 from pathlib import Path
@@ -267,13 +268,14 @@ def scrape_codes(webpage):
             if not cells or tr is table.find("tr"):
                 continue
             parsed = dict(zip(headers, (c.get_text(" ", strip=True) for c in cells)))
-            parsed["expired"] = (tr.find(["s", "strike", "del"]) is not None
-                                 or any(explicitly_expired(h) for h in headings))
+            parsed = cleanse_codes([parsed])[0]
+            parsed["expired"] = (parsed["expired"] or tr.find(["s", "strike", "del"]) is not None
+                                 or section_is_expired(headings))
             rows.append(parsed)
         selected.append({
             "game": webpage.get("game"), "platform": platform,
             "sourceURL": webpage.get("sourceURL"), "archived": scraped_at,
-            "raw_table_html": str(table), "codes": cleanse_codes(rows),
+            "raw_table_html": str(table), "codes": rows,
             "platform_authoritative": bool(headings), "platform_explicit": explicit,
         })
         _L.info(" Selected table %d [%s]: platform=%s rows=%d", index, context, platform, len(rows))
@@ -636,7 +638,7 @@ def scrape_polygon_bl4_codes(existing_codes_set):
                 continue
             headings = section_headings(li)
             # No broad retry scan just because an active list was all duplicates.
-            if any(explicitly_expired(h) for h in headings):
+            if section_is_expired(headings):
                 continue
             if any((games := mentioned_games(h)) and "Borderlands 4" not in games for h in headings):
                 continue
@@ -659,6 +661,16 @@ def scrape_polygon_bl4_codes(existing_codes_set):
 def explicitly_expired(text):
     text = re.sub(r"\b(?:not|never|no longer)\s+expired\b", "", text, flags=re.I)
     return bool(re.search(r"\bexpired\b", text, re.I))
+
+
+def section_is_expired(headings):
+    """Nearest unambiguous status wins; mixed titles and neutral headings defer."""
+    for heading in headings:
+        active = bool(re.search(r"\bactive\b|\b(?:not|never|no longer)\s+expired\b", heading, re.I))
+        expired = explicitly_expired(heading)
+        if active != expired:
+            return expired
+    return False
 
 
 def scrape_ign_bl4_codes(existing_codes_set):
@@ -690,7 +702,7 @@ def scrape_ign_bl4_codes(existing_codes_set):
             rm = re.search(r"\(([^)]+)\)", text)
             reward = fields.get("reward") or (rm.group(1).strip() if rm else "Unknown")
             expired = node.find(["s", "del", "strike"]) is not None
-            expired = expired or explicitly_expired(text) or any(explicitly_expired(h) for h in headings)
+            expired = expired or explicitly_expired(text) or section_is_expired(headings)
             for match in matches:
                 code = match.upper()
                 if code in existing_codes_set:
@@ -872,14 +884,13 @@ def parse_schedule_arg(schedule_str):
 
 
 def semantic_records(document):
-    """Order/duplicate insensitive version-2 record data, not scrape diagnostics."""
+    """Order-insensitive record data, preserving raw code spelling and multiplicity."""
     fields = ("code", "type", "game", "platform", "reward", "archived", "expires", "expired", "link")
-    records = set()
+    records = []
     for entry in previous_entries(document):
-        normalized = {field: entry.get(field) for field in fields}
-        normalized["code"] = canonical_code(entry.get("code")) or entry.get("code")
-        records.add(json.dumps(normalized, sort_keys=True, default=str))
-    return records
+        record = {field: entry.get(field) for field in fields}
+        records.append(json.dumps(record, sort_keys=True, default=str))
+    return sorted(records)
 
 
 def valid_baseline(document):
@@ -904,8 +915,17 @@ def main(args):
             g = Github(args.token)
             repo = g.get_repo(args.user + "/" + args.repo)
             contents = repo.get_contents("shiftcodes.json", ref="main")
-            previous_codes = json.loads(contents.decoded_content)
             publication = (repo, contents.path, contents.sha)
+            if getattr(contents, "encoding", None) == "none":
+                # Contents API omits inline data above 1 MB. Retrieve the exact
+                # immutable blob, never a moving ref or expiring download URL.
+                blob = repo.get_git_blob(publication[2])
+                if blob.encoding != "base64":
+                    raise ValueError("Unsupported publication blob encoding")
+                body = base64.b64decode(blob.content.replace("\n", "").replace("\r", ""), validate=True)
+            else:
+                body = contents.decoded_content
+            previous_codes = json.loads(body)
         except Exception:
             raise RuntimeError("Unable to read remote publication baseline; aborting before scraping") from None
         if not valid_baseline(previous_codes):
@@ -1005,9 +1025,18 @@ def main(args):
 
     target = Path(SHIFTCODESJSONPATH)
     target.parent.mkdir(parents=True, exist_ok=True)
-    pending = target.with_name(target.name + ".tmp")
-    pending.write_text(serialized, encoding="utf-8")
-    pending.replace(target)
+    pending = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent,
+                                         prefix=f".{target.name}.", suffix=".tmp", delete=False) as handle:
+            pending = Path(handle.name)
+            handle.write(serialized)
+        # Closed before replacement; concurrent local invocations use separate
+        # files. Readers see complete JSON, with last replacement winning.
+        pending.replace(target)
+    finally:
+        if pending is not None:
+            pending.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
