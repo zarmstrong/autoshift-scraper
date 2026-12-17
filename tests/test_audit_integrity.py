@@ -5,6 +5,7 @@ import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from datetime import datetime, timezone
 from unittest.mock import Mock
 
 import pytest
@@ -66,6 +67,49 @@ def test_single_platform_section_outranks_broad_all_platform_article_title(monke
     assert {entry["platform"] for entry in result if entry["code"] == B} == {"universal"}
     assert {(source["platform"], source["platform_explicit"]) for source in tables} == {
         ("universal", False), ("pc", True)}
+
+
+@pytest.mark.parametrize("region", ["aside", "nav", "footer", "article"])
+@pytest.mark.parametrize("heading", ["Borderlands 3 SHiFT Codes", "Expired SHiFT Codes", "PC SHiFT Codes"])
+@pytest.mark.parametrize("level", ["h1", "h2"])
+def test_mentalmars_excluded_region_headings_do_not_classify_owned_tables(monkeypatch, region, heading, level):
+    data = f"<table><tr><th>SHiFT Code</th><th>Reward</th></tr><tr><td>{A}</td><td>Key</td></tr></table>"
+    def observed(extra):
+        response(monkeypatch, "<article><h1>Borderlands 4 SHiFT Codes</h1>" + extra + data + "</article>")
+        return [(source["platform"], entry["code"], entry["expired"])
+                for source in scraper.scrape_codes(scraper.webpages[0]) for entry in source["codes"]]
+    control = observed("")
+    assert control == [("universal", A, False)]
+    assert observed(f"<{region}><{level}>{heading}</{level}></{region}>") == control
+
+
+@pytest.mark.parametrize("region", ["aside", "nav", "footer", "article"])
+def test_mentalmars_tables_in_excluded_regions_or_nested_articles_are_not_primary_sources(monkeypatch, region):
+    def data(code):
+        return f"<table><tr><th>SHiFT Code</th><th>Reward</th></tr><tr><td>{code}</td><td>Key</td></tr></table>"
+    response(monkeypatch, "<article><h1>Borderlands 4 SHiFT Codes</h1>"
+             + f"<{region}>" + data(B) + f"</{region}>" + data(A) + "</article>")
+    tables = scraper.scrape_codes(scraper.webpages[0])
+    assert [(source["platform"], entry["code"]) for source in tables for entry in source["codes"]] == [("universal", A)]
+
+
+def test_mentalmars_owned_peer_headings_and_outside_root_boundaries_remain_separate(monkeypatch):
+    def data(code):
+        return f"<table><tr><th>SHiFT Code</th></tr><tr><td>{code}</td></tr></table>"
+    response(monkeypatch, "<aside><h1>Expired Borderlands 3 PC SHiFT Codes</h1></aside>"
+             "<article><h1>Borderlands 4 SHiFT Codes</h1><h2>Expired Codes</h2>" + data(A)
+             + "<h2>Active Codes</h2>" + data(C) + "</article>"
+             "<article><h2>Expired Borderlands 3 PC SHiFT Codes</h2>" + data(B) + "</article>")
+    tables = scraper.scrape_codes(scraper.webpages[0])
+    assert [(source["platform"], entry["code"], entry["expired"]) for source in tables for entry in source["codes"]] == [
+        ("universal", A, True), ("universal", C, False)]
+
+
+def test_mentalmars_heading_free_legacy_platform_fallback_is_preserved(monkeypatch):
+    response(monkeypatch, f"<table><tr><th>SHiFT Code</th></tr><tr><td>{A}</td></tr></table>")
+    tables = scraper.scrape_codes(dict(game="Borderlands 4", sourceURL="https://example.invalid",
+                                      platform_ordered_tables=["xbox"]))
+    assert [(source["platform"], source["platform_authoritative"]) for source in tables] == [("xbox", False)]
 
 
 def test_section_platform_overrides_reused_header_without_positional_config(monkeypatch):
@@ -420,6 +464,65 @@ def test_historical_metadata_scope_is_separate_from_game_code_archive_and_newnes
     scraper.carry_forward_previous_codes(visible, baseline, False, platform_mappings=mappings)
     assert {entry["platform"] for entry in visible[0]["codes"]} == {"steam", "epic"} - affected_platforms
     assert result[0]["meta"]["newcodecount"] == 0
+    assert baseline == original
+
+
+@pytest.mark.parametrize("caller", ["lookup", "generator", "carry-forward"])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("values,winner", [
+    (["2025-01-01 12:00:00+00:00", "2025-01-01T00:00:00+00:00"], 1),
+    (["2025-01-01T00:00:00-05:00", "2025-01-01T02:00:00+00:00"], 1),
+    (["2025-01-01T07:00:00+02:00", "2025-01-01 05:00:00+00:00"], None),
+    ([datetime(2025, 1, 1, 2, tzinfo=timezone.utc), "2025-01-01T00:00:00-05:00"], 0),
+    ([datetime.fromisoformat("2025-01-01T00:00:00-05:00"), "2025-01-01T02:00:00Z"], 1),
+    (["2025-01-01 00:00:00", "2025-01-01T00:30:00+01:00"], 1),
+    (["-- legacy archive", "2025-01-01T02:00:00+00:00"], 1)])
+def test_archive_ordering_is_chronological_and_preserves_winning_raw_value(caller, reverse, values, winner):
+    ordered = list(reversed(values)) if reverse else list(values)
+    expected = ordered[0] if winner is None else values[winner]
+    baseline = previous(*(dict(row(), game="Borderlands 4", platform="xbox", archived=value)
+                          for value in ordered))
+    snapshot = copy.deepcopy(baseline)
+    if caller == "lookup":
+        observed = [scraper.getPreviousCodeArchived(row(), "Borderlands 4", baseline)]
+    elif caller == "generator":
+        tables = [[table([row()], "pc", platform_authoritative=True, platform_explicit=True)]]
+        result = scraper.generateAutoshiftJSON(tables, baseline, True)
+        assert {entry["platform"] for entry in result[0]["codes"]} == {"steam", "epic"}
+        assert result[0]["meta"]["newcodecount"] == 0
+        observed = [entry["archived"] for entry in result[0]["codes"]]
+    else:
+        result = previous()
+        assert scraper.carry_forward_previous_codes(result, baseline, True) == 1
+        observed = [entry["archived"] for entry in result[0]["codes"]]
+    assert observed and all(value == expected for value in observed)
+    if isinstance(expected, datetime):
+        assert all(value is expected for value in observed)
+    assert baseline == snapshot
+
+
+@pytest.mark.parametrize("caller", ["lookup", "generator", "carry-forward"])
+@pytest.mark.parametrize("values,expected", [
+    ([None, "", "Unknown", "???"], None),
+    (["zeta legacy", "alpha legacy"], "alpha legacy"),
+    (["2025-13-01T00:00:00Z", "2025-01-01T01:00:00Z"], "2025-01-01T01:00:00Z")])
+def test_archive_missing_and_legacy_values_have_deterministic_non_guessing_fallback(caller, values, expected):
+    baseline = previous(*(dict(row(), game="Borderlands 4", platform="universal", archived=value)
+                          for value in values))
+    original = copy.deepcopy(baseline)
+    if caller == "lookup":
+        observed = scraper.getPreviousCodeArchived(row(), "Borderlands 4", baseline)
+    elif caller == "generator":
+        source = table([row()])
+        result = scraper.generateAutoshiftJSON([[source]], baseline, True)
+        observed = result[0]["codes"][0]["archived"]
+        expected = expected if expected is not None else source["archived"]
+        assert result[0]["meta"]["newcodecount"] == 0
+    else:
+        result = previous()
+        assert scraper.carry_forward_previous_codes(result, baseline, True) == 1
+        observed = result[0]["codes"][0].get("archived")
+    assert observed == expected
     assert baseline == original
 
 

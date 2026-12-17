@@ -82,6 +82,9 @@ publication credentials are needed.
   columns: current, year, legacy, permanent, cosmetic, diamond-key and event tables.
   Images and status-only tables are not code tables. Logs show figures, actual
   tables, selected/skipped counts and section headings separately.
+  Tables and headings must belong to the same owning article: aside, navigation,
+  footer and nested-article content cannot emit codes or classify the real article's
+  tables. Excluded headings are ignored, not treated as section boundaries.
 - Section headings determine platforms, even when a reused column incorrectly says
   PC. PC emits `steam` and `epic`; Xbox emits `xbox`, PlayStation emits `Playstation`;
   generic sections emit `universal`. Explicit current platform sections outrank
@@ -98,6 +101,13 @@ publication credentials are needed.
   actual internal whitespace remains invalid. Reward cells keep human-readable spacing.
   Shared codes can belong to multiple games. Archive history and new-code counts
   use game/code identity, not platform expansion or source candidate counts.
+- Archive reconciliation compares ISO **timestamps** chronologically in UTC, not
+  lexically. Both `T` and space separators, `Z`/numeric offsets, and datetime objects
+  are supported; timezone-free timestamps explicitly mean UTC. The exact winning
+  raw value is retained, with the first input winning equal-instant ties. Meaningful
+  unparseable legacy text is a deterministic lexical fallback only if no timestamp
+  parses; blank/`Unknown`/`???` values provide no archive. Date-only, relative or
+  ambiguous archive text is not guessed or passed through expiry end-of-day rules.
 - BL4 supplements work without a MentalMars table. Matching records remain available
   for metadata improvement. IGN section-wide expired labels and reward cells are
   parsed; Polygon does not import expired-section fallback lists as active. xsmash's

@@ -173,12 +173,28 @@ def fetch_source_page(url):
     raise AssertionError("unreachable: source-fetch attempt limit must be positive")
 
 
+def article_owns_node(node, root):
+    """DOM-identity ownership shared by data nodes and their contextual headings."""
+    if root is None or (node is not root and not any(parent is root for parent in node.parents)):
+        return False
+    if node.find_parent(["aside", "nav", "footer"]):
+        return False
+    owner = root if root.name == "article" else root.find_parent("article")
+    return node is root or node.find_parent("article") is owner
+
+
 def section_headings(tag, root=None):
     """Return the enclosing heading stack, nearest first (not past sibling sections)."""
     headings = []
     level = 7
+    if root is None:
+        root = tag.find_parent("article") or tag
+        while root.parent is not None and root.name != "article":
+            root = root.parent
+    if not article_owns_node(tag, root):
+        return headings
     for heading in tag.find_all_previous(re.compile(r"^h[1-6]$")):
-        if root is not None and root not in heading.parents:
+        if not article_owns_node(heading, root):
             continue
         current = int(heading.name[1])
         if current < level:
@@ -233,7 +249,7 @@ def scrape_codes(webpage):
         headings = section_headings(table, root)
         context = " / ".join(headings)
         reason = None
-        if table.find_parent(["aside", "nav", "footer"]):
+        if not article_owns_node(table, root):
             reason = "outside article content"
         elif "code" not in fields:
             reason = "not a SHiFT-code schema"
@@ -313,11 +329,41 @@ def getPreviousCodeEntry(new_code, new_game, previous_codes):
                  and entry.get("game") == new_game), None)
 
 
+def earliest_archive(values):
+    """Compare ISO timestamps in UTC, returning the exact first winning raw value.
+
+    Naive timestamps mean UTC. Meaningful unparseable text is a lexical fallback
+    only when no timestamp parses; missing/unknown values provide no archive.
+    """
+    timestamps = []
+    legacy = []
+    for value in values:
+        if isinstance(value, str):
+            if value.strip().lower() in ("", "unknown", "???"):
+                continue
+            legacy.append(value)
+        elif not isinstance(value, datetime):
+            continue
+        try:
+            if isinstance(value, datetime):
+                parsed = value
+            elif re.fullmatch(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?", value.strip()):
+                parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+            else:
+                continue
+            parsed = (parsed.replace(tzinfo=timezone.utc) if parsed.utcoffset() is None
+                      else parsed.astimezone(timezone.utc))
+        except (ValueError, OverflowError):
+            continue
+        timestamps.append((parsed, value))
+    return min(timestamps, key=lambda item: item[0])[1] if timestamps else min(legacy, key=str, default=None)
+
+
 def getPreviousCodeArchived(new_code, new_game, previous_codes):
     dates = [entry["archived"] for entry in previous_entries(previous_codes)
              if canonical_code(entry.get("code")) == canonical_code(new_code.get("code"))
              and entry.get("game") == new_game and entry.get("archived")]
-    return min(dates, key=str) if dates else None
+    return earliest_archive(dates)
 
 
 def expanded_platforms(platform):
@@ -440,7 +486,7 @@ def generateAutoshiftJSON(website_code_tables, previous_codes, include_expired):
         metadata = merge_metadata(applicable + prior_metadata)
         if not include_expired and metadata["expired"]:
             continue
-        archived = min((e["archived"] for e in prior if e.get("archived")), key=str, default=None)
+        archived = earliest_archive(e["archived"] for e in prior if e.get("archived"))
         if not prior:
             new_pairs.add((game, code))
         autoshiftcodes.append(dict(code=code, type="shift", game=game, platform=platform,
@@ -491,7 +537,7 @@ def carry_forward_previous_codes(autoshift, previous_codes, include_expired, *, 
         entry = dict(entries[0], code=code, **merged)
         archives = [e["archived"] for e in entries if e.get("archived")]
         if archives:
-            entry["archived"] = min(archives, key=str)
+            entry["archived"] = earliest_archive(archives)
         autoshift[0]["codes"].append(entry)
         carried += 1
     return carried
@@ -656,9 +702,7 @@ def bl4_code_section_headings(node, root, context):
     listed = False
     level = 7
     for heading in node.find_all_previous(re.compile(r"^h[1-6]$")):
-        article = heading.find_parent("article")
-        if (context not in heading.parents or heading.find_parent(["nav", "aside", "footer"])
-                or (article is not None and root in article.parents)):
+        if not article_owns_node(heading, context):
             continue
         current = int(heading.name[1])
         if current >= level:
@@ -666,7 +710,7 @@ def bl4_code_section_headings(node, root, context):
         text = heading.get_text(" ", strip=True)
         if current == 1:
             return headings + [text] if listed else None
-        if root not in heading.parents:
+        if not article_owns_node(heading, root):
             continue
         if current == 2:
             if not bl4_code_list_heading(text):
@@ -689,16 +733,14 @@ def scrape_polygon_bl4_codes(existing_codes_set):
         root = None
         for heading in soup.select("main article.w-article #article-body h2#all-borderlands-4-shift-codes"):
             body = heading.find_parent(id="article-body")
-            if heading.find_parent("article") is body.find_parent("article"):
+            if article_owns_node(heading, body):
                 root = body
                 break
         context = root.find_parent("article") if root is not None else None
         code_re = re.compile(r"(?<![A-Za-z0-9-])[A-Za-z0-9]{5}(?:-[A-Za-z0-9]{5}){4}(?![A-Za-z0-9-])")
         codes = []
         for li in root.find_all("li") if root is not None else []:
-            article = li.find_parent("article")
-            if (li.find_parent(["nav", "aside", "footer"])
-                    or (article is not None and root in article.parents)):
+            if not article_owns_node(li, root):
                 continue
             headings = bl4_code_section_headings(li, root, context)
             if headings is None:
@@ -750,7 +792,7 @@ def scrape_ign_bl4_codes(existing_codes_set):
     try:
         soup = BeautifulSoup(r.content, "html.parser")
         root = next((candidate for candidate in soup.select("main .wiki-guide-content .wiki-page .wiki-html")
-                     if any(bl4_code_list_heading(h.get_text(" ", strip=True))
+                     if any(article_owns_node(h, candidate) and bl4_code_list_heading(h.get_text(" ", strip=True))
                             for h in candidate.find_all("h2"))), None)
         context = root.find_parent(class_="wiki-guide-content") if root is not None else None
         code_re = re.compile(r"(?<![A-Za-z0-9-])[A-Za-z0-9]{5}(?:-[A-Za-z0-9]{5}){4}(?![A-Za-z0-9-])")
@@ -758,9 +800,7 @@ def scrape_ign_bl4_codes(existing_codes_set):
         seen = set()
         nodes = root.find_all(["tr", "li"]) if root is not None else []
         for node in nodes:
-            article = node.find_parent("article")
-            if (node.find_parent(["nav", "aside", "footer"])
-                    or (article is not None and root in article.parents)
+            if (not article_owns_node(node, root)
                     or (node.name == "li" and node.find_parent("table"))):
                 continue
             content = list_item_own_content(node) if node.name == "li" else node
