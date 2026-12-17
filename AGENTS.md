@@ -9,7 +9,7 @@ This project scrapes SHiFT codes (Borderlands series, Tiny Tina's Wonderlands) f
 ## Layout
 
 - `autoshift_scraper.py`: the main entry point and nearly all of the logic.
-  - `webpages`: the list of mentalmars pages. Each entry has a `platform_ordered_tables` list that maps each `<table>` on the page, in order, to a platform or to `"discard"`. When mentalmars changes a page layout, this list usually needs updating.
+  - `webpages`: the six MentalMars game URLs. Production discovery uses actual article tables with SHiFT-code schemas and enclosing heading context, never figure positions. Images/status-only tables and other-game sections are skipped with diagnostics. `platform_ordered_tables` is only a heading-free legacy caller fallback, not production configuration.
   - `scrape_codes()`: the generic scraper for mentalmars tables.
   - `scrape_polygon_bl4_codes()`, `scrape_ign_bl4_codes()`, `scrape_xsmash_codes()`: site-specific BL4 scrapers. Each takes `existing_codes_set` to de-duplicate.
   - `cleanse_codes()` / `remap_dict_keys()`: normalise scraped rows into `code` / `reward` / `expires` / `expired`.

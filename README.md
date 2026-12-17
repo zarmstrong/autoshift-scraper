@@ -1,5 +1,5 @@
 # Overview
-Script aimed at scraping SHiFT Codes from websites, currently all provided from the great work done at  https://mentalmars.com.  Current webpages scraped include: 
+Script aimed at scraping SHiFT Codes from websites, with primary coverage provided by the great work done at https://mentalmars.com. Borderlands 4 also uses Polygon, IGN and xsmashx88x supplements. Current MentalMars webpages scraped include:
 - [Borderlands](https://mentalmars.com/game-news/borderlands-golden-keys/)
 - [Borderlands 2](https://mentalmars.com/game-news/borderlands-2-golden-keys/)
 - [Borderlands 3](https://mentalmars.com/game-news/borderlands-3-golden-keys/)
@@ -20,11 +20,11 @@ This script has been setup with the intent that other webpages could be scraped.
 TODO List: 
 - [x] Scrape mentalmars
 - [x] output into a autoshift compatible json file format
-- [ ] change to find `table` tags in `figure` tags to reduce noise in webpage
+- [x] discover relevant article tables by code schema and section headings, skipping images/status-only tables
 - [x] publish to GitHub [here](https://raw.githubusercontent.com/ugoogalizer/autoshift-codes/main/shiftcodes.json)
 - [x] dockerise and schedule
 - [x] identify expired codes on website (strikethrough)
-- [ ] identify expired codes by date
+- [x] identify expired codes by full unambiguous dates (ambiguous dates remain source text)
 
 
 # Use
@@ -37,7 +37,7 @@ python ./autoshift_scraper.py
 python ./autoshift_scraper.py --user GITHUB_USERNAME --repo GITHUB_REPOSITORY_NAME --token GITHUB_AUTHTOKEN
 
 # If scheduling: 
-python ./autoshift_scraper.py --schedule 5 # redeem every 5 hours
+python ./autoshift_scraper.py --schedule 5 # scrape every 5 hours
 ```
 
 ## Source fetch failures
@@ -58,8 +58,10 @@ DNS resolution and a server that keeps sending data can take longer.
 An unrecovered fetch from **any** source raises `SourceFetchError`, stops the
 run unsuccessfully and prevents publishing partial scrape results. This includes
 the supplementary BL4 sources, which previously swallowed request failures.
-Their existing best-effort parser-error/empty-page behavior is unchanged, as are
-the output schema and carry-forward logic. Fetching runs outside parser fallback;
+Their best-effort parser-error/empty-page behavior remains: an HTTP-success
+empty or unparseable page is logged and published history is retained. This does
+not certify source completeness. The version-2 output schema is unchanged.
+Fetching runs outside parser fallback;
 unexpected fetch-library exceptions are sanitized fatal errors, never retried.
 Migrations are prepared in memory and
 saved with the final successful scrape, so an aborted run leaves legacy files
@@ -73,6 +75,74 @@ URL userinfo, query strings, fragments or raw request exception messages.
 `python -m pytest tests/ -q` runs the regression tests entirely offline, using
 fixture responses, patched HTTP calls and fake sleeps. No source requests or
 publication credentials are needed.
+
+## Data integrity, provenance and publication
+
+- All six MentalMars pages are scanned for actual article tables with SHiFT-code
+  columns: current, year, legacy, permanent, cosmetic, diamond-key and event tables.
+  Images and status-only tables are not code tables. Logs show figures, actual
+  tables, selected/skipped counts and section headings separately.
+- Section headings determine platforms, even when a reused column incorrectly says
+  PC. PC emits `steam` and `epic`; Xbox emits `xbox`, PlayStation emits `Playstation`;
+  generic sections emit `universal`. Explicit current platform sections outrank
+  generic rows for the same game/code. Production configuration has no figure indices.
+  This controls emitted platform mappings, not metadata evidence: generic universal
+  rows still supply expiry/reward evidence to the selected platforms, without
+  emitting a stale `universal` tuple. Platform-specific source evidence stays scoped
+  to its platform (Xbox-only metadata does not spread to an explicit PC sibling).
+- Output codes are uppercase, trimmed and strict five groups of five alphanumeric
+  characters. Rows are merged before tuple deduplication (`game`, `code`, `platform`).
+  Shared codes can belong to multiple games. Archive history and new-code counts
+  use game/code identity, not platform expansion or source candidate counts.
+- BL4 supplements work without a MentalMars table. Matching records remain available
+  for metadata improvement. IGN section-wide expired labels and reward cells are
+  parsed; Polygon does not import expired-section fallback lists as active. xsmash's
+  seventh `createDate` argument is subtracted as an hours offset, matching its helper.
+- Explicit expired sections/strikes (including MentalMars section headings),
+  previous expired flags (including manual marks),
+  and past unambiguous dates are not undone by active-list appearances or `Unknown`.
+  Conflicting concrete dates use the earliest expiration boundary; a concrete date
+  outranks `Never`, which outranks ambiguous/unknown text. Conflicting known rewards
+  use stable source order: MentalMars, Polygon, IGN, xsmash, then old publication.
+  Unknown rewards cannot replace known rewards. This conservative rule may retain
+  expired status if a publisher later reissues a code: reactivation needs intentional
+  maintainer review, not a weaker source's false flag.
+- Full English dates containing a year and ISO dates/timestamps are evaluated.
+  Date-only values expire at the end of that UTC day; offset-free timestamps use UTC.
+  `Sept 11`, `???` and `Dec 15, 2026 ?` remain ambiguous; no year/date is invented.
+  These are source designations, **not verified redemption results**.
+- Each record's existing `link` identifies the selected date/expiration evidence,
+  otherwise its reward source. One link cannot represent every contributor to a
+  merged record. Attribution retains MentalMars and names the BL4 contributors.
+- After successful fetching, absent game/code pairs carry forward. For pairs with
+  an authoritative mapping observed this run, stale platform variants are replaced,
+  not carried alongside corrected mappings. Missing pairs have no such authority;
+  a source miss cannot erase their history. Empty/parser-failure pages remain
+  best-effort, whereas any unrecovered **fetch** failure aborts output/publication.
+- Publication compares meaningful record fields, including corrected platform,
+  reward, expiry, expired flag, archive history and link, independent of order and
+  duplicate canonical records. Generated timestamps and diagnostic/new-code counts
+  do not trigger commits. Corrections publish even with zero newly discovered codes.
+  Failed publication leaves the local baseline intact for retry; final local writes
+  use atomic replacement. With no credentials, a successful run writes locally.
+- Publishing reads `shiftcodes.json` from the configured GitHub repository's `main`
+  branch once, **before scraping or building a candidate**. The decoded remote JSON
+  is validated and supplies the authoritative baseline for migrations, metadata and
+  archive history, new-code counts, carry-forward and semantic comparison. A prior
+  local preview or stale/missing/corrupt local file cannot suppress a remote correction
+  or replace newer remote history. The fetched path and SHA are frozen for the single
+  update; concurrent remote changes cause a conflict, without refetching/retrying an
+  older candidate against a newer SHA. Read/decode/validation failures, including
+  `[]`, abort before sources or local writes. Missing PyGithub also stops before
+  scraping and leaves local history untouched. Failed updates preserve local history.
+  The workflow also rejects failed downloads and invalid downloaded JSON rather than
+  silently erasing history. Only no-credential local runs use local history, and can
+  bootstrap missing/invalid history with a warning.
+
+The GitHub schedule is **hourly at minute 40 UTC** (`40 * * * *`), not every 40
+minutes. GitHub may delay scheduled starts. The host cron schedule is unchanged;
+container `--schedule` intervals are independent. The public `generated` timestamp
+marks the last published artifact, not a successful-scrape heartbeat.
 
 ## Docker Use
 

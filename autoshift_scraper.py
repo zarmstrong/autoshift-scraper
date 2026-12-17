@@ -3,7 +3,7 @@ from bs4 import BeautifulSoup
 import json, base64
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from os import path, makedirs
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -20,71 +20,28 @@ SHIFTCODESJSONPATH = "data/shiftcodes.json"
 webpages = [
     {
         "game": "Borderlands 4",
-        "sourceURL": "https://mentalmars.com/game-news/borderlands-4-shift-codes/",
-        "platform_ordered_tables": ["universal"],
+        "sourceURL": "https://mentalmars.com/game-news/borderlands-4-shift-codes/"
     },
     {
         "game": "Borderlands: Game of the Year Edition",
-        "sourceURL": "https://mentalmars.com/game-news/borderlands-golden-keys/",
-        "platform_ordered_tables": ["universal", "universal", "universal"],
+        "sourceURL": "https://mentalmars.com/game-news/borderlands-golden-keys/"
     },
     {
         "game": "Borderlands 2",
-        "sourceURL": "https://mentalmars.com/game-news/borderlands-2-golden-keys/",
-        "platform_ordered_tables": [
-            "universal",
-            "universal",
-            "universal",
-            "pc",
-            "xbox",
-            "Playstation",
-            "universal",
-            "discard",
-        ],
+        "sourceURL": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
     },
     {
         "game": "Borderlands 3",
-        "sourceURL": "https://mentalmars.com/game-news/borderlands-3-golden-keys/",
-        "platform_ordered_tables": [
-            "universal",
-            "discard",
-            "universal",
-            "universal",
-            "universal",
-            "discard",
-            "discard",
-            "discard",
-            "discard",
-        ],
+        "sourceURL": "https://mentalmars.com/game-news/borderlands-3-golden-keys/"
     },
     {
         "game": "Borderlands The Pre-Sequel",
-        "sourceURL": "https://mentalmars.com/game-news/bltps-golden-keys/",
-        "platform_ordered_tables": [
-            "universal",
-            "universal",
-            "pc",
-            "Playstation",
-            "xbox",
-            "discard",
-            "discard",
-            "discard",
-            "discard",
-            "discard",
-            "discard",
-            "discard",
-            "discard",
-            "discard",
-            "discard",
-            "discard",
-            "discard",
-        ],
+        "sourceURL": "https://mentalmars.com/game-news/bltps-golden-keys/"
     },
     {
         "game": "Tiny Tina's Wonderlands",
-        "sourceURL": "https://mentalmars.com/game-news/tiny-tinas-wonderlands-shift-codes/",
-        "platform_ordered_tables": ["universal", "universal", "universal"],
-    },
+        "sourceURL": "https://mentalmars.com/game-news/tiny-tinas-wonderlands-shift-codes/"
+    }
 ]
 
 
@@ -104,7 +61,7 @@ def remap_dict_keys(dict_keys):
             new_key = "expired"
         elif "shift code" in k or ("shift" in k and "code" in k):
             new_key = "code"
-        elif "expire" in k:
+        elif "expire" in k or "expiration" in k or "expiry" in k:
             new_key = "expires"
         elif "reward" in k:
             new_key = "reward"
@@ -143,8 +100,7 @@ def cleanse_codes(codes):
         else:
             clean_code.update({"expired": False})
 
-        # convert expiries to dates
-        # TODO
+        # Retain source text here; generation evaluates only reliable full dates.
 
         clean_codes.append(clean_code)
 
@@ -213,258 +169,280 @@ def fetch_source_page(url):
     raise AssertionError("unreachable: source-fetch attempt limit must be positive")
 
 
+def section_headings(tag, root=None):
+    """Return the enclosing heading stack, nearest first (not past sibling sections)."""
+    headings = []
+    level = 7
+    for heading in tag.find_all_previous(re.compile(r"^h[1-6]$")):
+        if root is not None and root not in heading.parents:
+            continue
+        current = int(heading.name[1])
+        if current < level:
+            headings.append(heading.get_text(" ", strip=True))
+            level = current
+    return headings
+
+
+def heading_platform(text):
+    labels = []
+    if re.search(r"\b(pc|steam|epic)\b", text, re.I):
+        labels.append("pc")
+    if re.search(r"\bxbox\b", text, re.I):
+        labels.append("xbox")
+    if re.search(r"\b(playstation|ps[345])\b", text, re.I):
+        labels.append("Playstation")
+    if re.search(r"\b(universal|all platforms)\b", text, re.I) or len(labels) > 1:
+        return "universal"
+    return labels[0] if labels else None
+
+
+def mentioned_games(text):
+    patterns = {
+        "Borderlands 4": r"borderlands\s*4\b|\bbl4\b",
+        "Borderlands 3": r"borderlands\s*3\b|\bbl3\b",
+        "Borderlands 2": r"borderlands\s*2\b|\bbl2\b",
+        "Borderlands The Pre-Sequel": r"pre[- ]sequel|\bbltps\b",
+        "Borderlands: Game of the Year Edition": r"borderlands\s*(?:goty|game of the year)|\bgoty\b",
+        "Tiny Tina's Wonderlands": r"wonderlands|\bttwl\b",
+    }
+    games = {game for game, pattern in patterns.items() if re.search(pattern, text, re.I)}
+    games.update("Borderlands " + number for number in re.findall(r"\bborderlands\s+(\d+)\b", text, re.I))
+    return games
+
+
+def table_headers(table):
+    first = table.find("tr")
+    return [c.get_text(" ", strip=True) for c in first.find_all(["th", "td"], recursive=False)] if first else []
+
+
 def scrape_codes(webpage):
     _L.info("Requesting webpage for %s", webpage.get("game"))
     r = fetch_source_page(webpage.get("sourceURL"))
-    # record the time we scraped the URL
-    scrapedDateAndTime = datetime.now(timezone.utc)
-    _L.info(" Collected at: " + str(scrapedDateAndTime))
-    # print(r.content)
-
-    soup = BeautifulSoup(
-        r.content, "html.parser"
-    )  # If this line causes an error, run 'pip install html5lib' or install html5lib
-    # print(soup.prettify())
-
-    # Extract all the `figure` tags from the HTML noting the following XPATH was originally expected
-    #    /html/body/div[2]/div/div[4]/div[1]/div/div/article/div[5]/figure[2]/table/
-    figures = soup.find_all("figure")
-
-    _L.info(" Expecting tables: " + str(len(webpage.get("platform_ordered_tables"))))
-    _L.info(" Collected tables: " + str(len(figures)))
-
-    # headers = []
-    code_tables = []
-
-    table_count = 0
-    for figure in figures:
-        # Prevent IndexError if there are more figures than expected
-        if table_count >= len(webpage.get("platform_ordered_tables")):
-            _L.warning(
-                f"More tables found ({len(figures)}) than expected ({len(webpage.get('platform_ordered_tables'))}) for {webpage.get('game')}. Skipping extra tables."
-            )
-            break
-
-        _L.info(
-            " Parsing for table #"
-            + str(table_count)
-            + " - "
-            + webpage.get("platform_ordered_tables")[table_count]
-        )
-
-        # Don't parse any tables marked to discard
-        if webpage.get("platform_ordered_tables")[table_count] == "discard":
-            table_count += 1
+    scraped_at = datetime.now(timezone.utc)
+    soup = BeautifulSoup(r.content, "html.parser")
+    root = soup.find("article") or soup
+    tables = root.find_all("table")
+    selected = []
+    for index, table in enumerate(tables):
+        headers = table_headers(table)
+        fields = list(remap_dict_keys({h: None for h in headers}))
+        headings = section_headings(table, root)
+        context = " / ".join(headings)
+        reason = None
+        if table.find_parent(["aside", "nav", "footer"]):
+            reason = "outside article content"
+        elif "code" not in fields:
+            reason = "not a SHiFT-code schema"
+        elif (games := mentioned_games(" ".join(headers))) and webpage.get("game") not in games:
+            reason = "other game code column"
+        else:
+            # The nearest game-specific section bounds generic subheadings.
+            for heading in headings + [" ".join(headers)]:
+                games = mentioned_games(heading)
+                if games:
+                    if webpage.get("game") not in games:
+                        reason = "other game section"
+                    break
+        if reason:
+            _L.info(" Skipped table %d [%s]: %s", index, context, reason)
             continue
-
-        table_html = figure.find(lambda tag: tag.name == "table")
-
-        table_header = []
-        code_table = []
-
-        # Convert the HTML table into a Python Dict:
-        # Tip from: https://stackoverflow.com/questions/11901846/beautifulsoup-a-dictionary-from-an-html-table
-        table_header = [header.text for header in table_html.find_all("th")]
-        table_header.append(
-            "expired"
-        )  # expired codes have a strikethrough ('s') tag and are found last
-        code_table = [
-            {
-                table_header[i]: cell.text
-                for i, cell in enumerate(row.find_all({"td", "s"}))
-            }
-            for row in table_html.find("tbody").find_all("tr")
-        ]
-
-        # If we find more tables on the webpage than we were expecting, error
-        if table_count + 1 > len(webpage.get("platform_ordered_tables")):
-            _L.error("ERROR: There are more tables on the webpage than configured")
-            # TODO _L.error("ERROR: Unexpected table has headings of: " + header)
-            # Skip to the next table iteration
+        platform = next((p for h in headings if (p := heading_platform(h))), None)
+        explicit = platform is not None
+        if platform is None:
+            platform = heading_platform(" ".join(headers))
+        # Compatibility for small heading-free legacy callers only. Production
+        # config has no positional mapping, and article context always wins.
+        legacy = webpage.get("platform_ordered_tables", [])
+        if platform is None and not headings and index < len(legacy):
+            platform = legacy[index]
+        platform = platform or "universal"
+        if platform == "discard":
+            _L.info(" Skipped table %d: legacy caller discard", index)
             continue
-
-        # Clean the results up
-        code_table = cleanse_codes(code_table)
-        code_tables.append(
-            {
-                "game": webpage.get("game"),
-                "platform": webpage.get("platform_ordered_tables")[table_count],
-                "sourceURL": webpage.get("sourceURL"),
-                "archived": scrapedDateAndTime,
-                "raw_table_html": str(table_html),
-                "codes": code_table,
-            }
-        )
-
-        # print("Table Number: " + str(table_count))
-        # print("HEADER CLEAN: " + str(table_count))
-        # print(headers_clean)
-        # print("HEADER: " + str(i) + " : " + header)
-        # print("RESULT: " + str(i)+ " : " + table)
-
-        table_count += 1
-    _L.debug(json.dumps(code_tables, indent=2, default=str))
-    return code_tables
+        rows = []
+        for tr in table.find_all("tr"):
+            if tr.find_parent("table") is not table:
+                continue
+            cells = tr.find_all("td", recursive=False)
+            if not cells or tr is table.find("tr"):
+                continue
+            parsed = dict(zip(headers, (c.get_text(" ", strip=True) for c in cells)))
+            parsed["expired"] = (tr.find(["s", "strike", "del"]) is not None
+                                 or any(explicitly_expired(h) for h in headings))
+            rows.append(parsed)
+        selected.append({
+            "game": webpage.get("game"), "platform": platform,
+            "sourceURL": webpage.get("sourceURL"), "archived": scraped_at,
+            "raw_table_html": str(table), "codes": cleanse_codes(rows),
+            "platform_authoritative": bool(headings), "platform_explicit": explicit,
+        })
+        _L.info(" Selected table %d [%s]: platform=%s rows=%d", index, context, platform, len(rows))
+    _L.info(" %s: figures=%d tables=%d selected=%d skipped=%d", webpage.get("game"),
+            len(root.find_all("figure")), len(tables), len(selected), len(tables) - len(selected))
+    return selected
 
 
-# Check to see if the new code existed in previous codes, and if so return the previous code's archive date.
-def getPreviousCodeArchived(new_code, new_game, previous_codes):
-    # Stupidly inefficient, but enough to keep previous dates
-    if previous_codes:
-        for previous_code in previous_codes[0].get("codes"):
-            #  print("COMPARING: " + new_code.get("code") + " with " + previous_code.get("code"))
-            if (new_code.get("code") == previous_code.get("code")) and (
-                new_game == previous_code.get("game")
-            ):
-                _L.debug(" Code already existed, reverting archived datestamp")
-                return previous_code.get("archived")
-    return None
+CODE_PATTERN = re.compile(r"^[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}$")
 
 
-# Retrieve the previous full code entry (if any) so we can preserve fields like "expired"
+def canonical_code(value):
+    value = value.strip().upper() if isinstance(value, str) else ""
+    return value if CODE_PATTERN.fullmatch(value) else None
+
+
+def previous_entries(previous_codes):
+    if not isinstance(previous_codes, list) or not previous_codes or not isinstance(previous_codes[0], dict):
+        return []
+    entries = previous_codes[0].get("codes")
+    return [entry for entry in entries if isinstance(entry, dict)] if isinstance(entries, list) else []
+
+
 def getPreviousCodeEntry(new_code, new_game, previous_codes):
-    for previous_code in previous_codes[0].get("codes", []):
-        if (new_code.get("code") == previous_code.get("code")) and (
-            new_game == previous_code.get("game")
-        ):
-            return previous_code
+    return next((entry for entry in previous_entries(previous_codes)
+                 if canonical_code(entry.get("code")) == canonical_code(new_code.get("code"))
+                 and entry.get("game") == new_game), None)
+
+
+def getPreviousCodeArchived(new_code, new_game, previous_codes):
+    dates = [entry["archived"] for entry in previous_entries(previous_codes)
+             if canonical_code(entry.get("code")) == canonical_code(new_code.get("code"))
+             and entry.get("game") == new_game and entry.get("archived")]
+    return min(dates, key=str) if dates else None
+
+
+def expanded_platforms(platform):
+    return ("steam", "epic") if platform == "pc" else (platform,)
+
+
+def metadata_applies_to_platform(scope, platform):
+    """Universal evidence or overlapping actual platforms, including PC expansion."""
+    return scope == "universal" or bool(set(expanded_platforms(scope)) & set(expanded_platforms(platform)))
+
+
+def authoritative_platforms(website_code_tables):
+    """Complete observed mapping per game/code; explicit headings outrank generic sections."""
+    mappings = {}
+    ranks = {}
+    for tables in website_code_tables:
+        for table in tables:
+            if not table.get("platform_authoritative"):
+                continue
+            rank = 2 if table.get("platform_explicit") else 1
+            for row in table.get("codes", []):
+                code = canonical_code(row.get("code"))
+                if code is None:
+                    continue
+                pair = (table.get("game"), code)
+                if rank > ranks.get(pair, 0):
+                    ranks[pair] = rank
+                    mappings[pair] = set()
+                if rank == ranks[pair]:
+                    mappings[pair].update(expanded_platforms(table.get("platform")))
+    return mappings
+
+
+def parse_expiry(value):
+    """Only full, unambiguous dates. Date-only expiry is end-of-day UTC."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?", value):
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            dt = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+            return dt + timedelta(days=1) if len(value) == 10 else dt
+        if re.fullmatch(r"[A-Za-z]+\.? \d{1,2},? \d{4}", value):
+            normalized = re.sub(r"\bSept\b", "Sep", value, flags=re.I).replace(".", "").replace(",", "")
+            for fmt in ("%b %d %Y", "%B %d %Y"):
+                try:
+                    return datetime.strptime(normalized, fmt).replace(tzinfo=timezone.utc) + timedelta(days=1)
+                except ValueError:
+                    pass
+    except (ValueError, OverflowError):
+        pass
     return None
 
 
-# Restructure the normalised dictionary to the denormalised structure autoshift expects
+def expiry_metadata(*rows):
+    # Positive expiration evidence is monotonic. Conflicting concrete dates use
+    # the earliest boundary; presence in an active list never proves redeemability.
+    dates = [(dt, index, row.get("expires")) for index, row in enumerate(rows)
+             if (dt := parse_expiry(row.get("expires"))) is not None]
+    if dates:
+        expires = min(dates)[2]
+    else:
+        values = [row.get("expires") for row in rows if row.get("expires") and canonical_code(row.get("expires")) is None]
+        expires = max(values, key=lambda value: 2 if str(value).lower() == "never" else int(useful_text(value)), default="Unknown")
+    expired = any(bool(row.get("expired")) for row in rows)
+    expired = expired or any(dt <= datetime.now(timezone.utc) for dt, _, _ in dates)
+    return {"expires": expires, "expired": expired}
+
+
+def useful_text(value):
+    return isinstance(value, str) and value.strip().lower() not in ("", "unknown", "???") and canonical_code(value) is None
+
+
+def merge_metadata(rows):
+    """Rows are in source priority order, with previous publication last."""
+    merged = expiry_metadata(*rows)
+    reward_row = next((r for r in rows if useful_text(r.get("reward"))), rows[0])
+    merged["reward"] = reward_row.get("reward") or "Unknown"
+    expiry_row = next((r for r in rows if r.get("expires") == merged["expires"] and parse_expiry(merged["expires"])), None)
+    evidence_row = next((r for r in rows if r.get("expired")), None) if merged["expired"] else None
+    origin = expiry_row or evidence_row or reward_row
+    merged["link"] = origin.get("link") or rows[0].get("link")
+    return merged
+
+
 def generateAutoshiftJSON(website_code_tables, previous_codes, include_expired):
+    """Merge every source's metadata before tuple deduplication; never mutate inputs."""
+    authority = authoritative_platforms(website_code_tables)
+    history = {}
+    for entry in previous_entries(previous_codes):
+        if code := canonical_code(entry.get("code")):
+            history.setdefault((entry.get("game"), code), []).append(entry)
+    grouped = {}
+    evidence = {}
+    for tables in website_code_tables:
+        for table in tables:
+            game = table.get("game")
+            for raw in table.get("codes", []):
+                code = canonical_code(raw.get("code"))
+                if code is None:
+                    continue
+                current = dict(raw, code=code, link=table.get("sourceURL"), archived=table.get("archived"))
+                evidence.setdefault((game, code), []).append((table.get("platform"), current))
+                for platform in expanded_platforms(table.get("platform")):
+                    if (game, code) in authority and platform not in authority[(game, code)]:
+                        continue
+                    grouped.setdefault((game, code, platform), []).append(current)
     autoshiftcodes = []
-    newcodecount = 0
-    for code_tables in website_code_tables:
-        for code_table in code_tables:
-            for code in code_table.get("codes"):
-
-                # Validate and normalize the code field: only accept codes that
-                # match five groups of five alphanumeric characters separated by
-                # hyphens (e.g. AAAAA-BBBBB-CCCCC-DDDDD-EEEEE). Anything else
-                # should be excluded from the output.
-                raw_code = code.get("code")
-                if raw_code:
-                    raw_code = raw_code.strip().upper()
-                else:
-                    raw_code = None
-
-                code_pattern = re.compile(r"^[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}$")
-                if not raw_code or not code_pattern.fullmatch(raw_code):
-                    _L.debug(
-                        "Skipping non-matching shift code for %s on %s: %s",
-                        code_table.get("game"),
-                        code_table.get("platform"),
-                        raw_code,
-                    )
-                    # skip rows that do not contain a valid code
-                    continue
-
-                # Skip the code if its expired and we're not to include expired
-                if not include_expired and code.get("expired"):
-                    continue
-
-                # Extract out the previous archived date if the key existed previously
-                archived = getPreviousCodeArchived(
-                    code, code_table.get("game"), previous_codes
-                )
-                # Preserve previously-detected expired state when the new scraped row lacks a real expiry.
-                prev_entry = getPreviousCodeEntry(
-                    code, code_table.get("game"), previous_codes
-                )
-                # If previous entry explicitly marked expired, and new row has unknown/empty expires,
-                # keep expired=True instead of reverting to False.
-                if prev_entry and prev_entry.get("expired"):
-                    new_expires = (code.get("expires") or "").strip()
-                    if new_expires.lower() in ["", "unknown", "unknown"]:
-                        code["expired"] = True
-                # end preserve logic
-
-                if archived == None:
-                    # New code
-                    archived = code_table.get("archived")
-                    newcodecount += 1
-                    # If any critical fields are missing, capture context for debugging and continue
-                    if code.get("code") is None or code.get("reward") is None:
-                        _L.error(
-                            "Parsed code row missing fields for game=%s platform=%s: %s",
-                            code_table.get("game"),
-                            code_table.get("platform"),
-                            code,
-                        )
-                        # write debugging info to a file for inspection
-                        try:
-                            debug_record = {
-                                "game": code_table.get("game"),
-                                "platform": code_table.get("platform"),
-                                "sourceURL": code_table.get("sourceURL"),
-                                "archived": str(code_table.get("archived")),
-                                "row": code,
-                            }
-                            makedirs(path.join(DIRNAME, "data"), exist_ok=True)
-                            fn = path.join(DIRNAME, "data", "debug_problem_rows.json")
-                            # append JSON objects one per line so it's easy to inspect
-                            with open(fn, "a") as df:
-                                df.write(json.dumps(debug_record, default=str) + "\n")
-                        except Exception as e:
-                            _L.error("Failed to write debug file: %s", e)
-                    # Use logger formatting (avoids concatenation when values may be None)
-                    _L.info(
-                        " Found new code: %s %s for %s on %s",
-                        code.get("code"),
-                        code.get("reward"),
-                        code_table.get("game"),
-                        code_table.get("platform"),
-                    )
-
-                if code_table.get("platform") == "pc":
-                    autoshiftcodes.append(
-                        {
-                            "code": code.get("code"),
-                            "type": "shift",
-                            "game": code_table.get("game"),
-                            "platform": "steam",
-                            "reward": code.get("reward"),
-                            "archived": archived,
-                            "expires": code.get("expires"),
-                            "expired": code.get("expired"),
-                            "link": code_table.get("sourceURL"),
-                        }
-                    )
-                    autoshiftcodes.append(
-                        {
-                            "code": code.get("code"),
-                            "type": "shift",
-                            "game": code_table.get("game"),
-                            "platform": "epic",
-                            "reward": code.get("reward"),
-                            "archived": archived,
-                            "expires": code.get("expires"),
-                            "expired": code.get("expired"),
-                            "link": code_table.get("sourceURL"),
-                        }
-                    )
-                else:
-                    autoshiftcodes.append(
-                        {
-                            "code": code.get("code"),
-                            "type": "shift",
-                            "game": code_table.get("game"),
-                            "platform": code_table.get("platform"),
-                            "reward": code.get("reward"),
-                            "archived": archived,
-                            "expires": code.get("expires"),
-                            "expired": code.get("expired"),
-                            "link": code_table.get("sourceURL"),
-                        }
-                    )
+    new_pairs = set()
+    for (game, code, platform), rows in grouped.items():
+        prior = history.get((game, code), [])
+        # Mapping authority controls emitted tuples, not applicable metadata.
+        # Generic universal rows inform every selected platform; a specific
+        # sibling's reward/expiration evidence remains scoped to that sibling.
+        applicable = [row for scope, row in evidence[(game, code)]
+                      if metadata_applies_to_platform(scope, platform)]
+        prior_metadata = [entry for entry in prior
+                          if metadata_applies_to_platform(entry.get("platform"), platform)]
+        metadata = merge_metadata(applicable + prior_metadata)
+        if not include_expired and metadata["expired"]:
+            continue
+        archived = min((e["archived"] for e in prior if e.get("archived")), key=str, default=None)
+        if not prior:
+            new_pairs.add((game, code))
+        autoshiftcodes.append(dict(code=code, type="shift", game=game, platform=platform,
+                                   archived=archived or rows[0].get("archived"), **metadata))
+    newcodecount = len(new_pairs)
 
     # Add the metadata section:
     generatedDateAndTime = datetime.now(timezone.utc)
     metadata = {
         "version": "2",
         "description": "GitHub Alternate Source for Shift Codes",
-        "attribution": "Data provided by https://mentalmars.com",
+        "attribution": "Data provided by https://mentalmars.com; Borderlands 4 supplements from Polygon, IGN and xsmashx88x",
         "permalink": "https://raw.githubusercontent.com/zarmstrong/autoshift-codes/main/shiftcodes.json",
         "generated": {"human": generatedDateAndTime},
         "newcodecount": newcodecount,
@@ -480,34 +458,31 @@ def generateAutoshiftJSON(website_code_tables, previous_codes, include_expired):
 # that is temporarily down or empty can't drop codes from the published file.
 # Call this once, after all scrapers have run: carried-forward codes must not be
 # in the scrapers' existing_codes_set, or a source couldn't update them.
-def carry_forward_previous_codes(autoshift, previous_codes, include_expired):
-    if not previous_codes or not isinstance(previous_codes, list):
-        return 0
-    previous_entries = previous_codes[0].get("codes") or []
-
-    code_pattern = re.compile(r"^[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}$")
-    seen = {
-        (
-            (entry.get("code") or "").upper(),
-            entry.get("game"),
-            entry.get("platform"),
-        )
-        for entry in autoshift[0]["codes"]
-    }
-
+def carry_forward_previous_codes(autoshift, previous_codes, include_expired, *, platform_mappings=None):
+    platform_mappings = platform_mappings or {}
+    seen = {(entry.get("game"), canonical_code(entry.get("code")), entry.get("platform"))
+            for entry in autoshift[0]["codes"]}
+    groups = {}
+    for entry in previous_entries(previous_codes):
+        code = canonical_code(entry.get("code"))
+        if code is None:
+            continue
+        pair = (entry.get("game"), code)
+        if pair in platform_mappings and entry.get("platform") not in platform_mappings[pair]:
+            continue
+        key = (*pair, entry.get("platform"))
+        if key not in seen:
+            groups.setdefault(key, []).append(entry)
     carried = 0
-    for entry in previous_entries:
-        raw_code = (entry.get("code") or "").strip().upper()
-        # Keep validation strict: never carry an invalid code into the output.
-        if not code_pattern.fullmatch(raw_code):
+    for (_, code, _), entries in groups.items():
+        merged = merge_metadata(entries)
+        if not include_expired and merged["expired"]:
             continue
-        if not include_expired and entry.get("expired"):
-            continue
-        key = (raw_code, entry.get("game"), entry.get("platform"))
-        if key in seen:
-            continue
-        seen.add(key)
-        autoshift[0]["codes"].append(dict(entry, code=raw_code))
+        entry = dict(entries[0], code=code, **merged)
+        archives = [e["archived"] for e in entries if e.get("archived")]
+        if archives:
+            entry["archived"] = min(archives, key=str)
+        autoshift[0]["codes"].append(entry)
         carried += 1
     return carried
 
@@ -639,211 +614,99 @@ def setup_argparser():
     return parser
 
 
+def merge_candidate_rows(rows):
+    """Merge repeated secondary rows only after inspecting all their metadata."""
+    groups = {}
+    for row in rows:
+        groups.setdefault(row["code"], []).append(row)
+    return [dict(code=code, **{k: v for k, v in merge_metadata(group).items() if k != "link"})
+            for code, group in groups.items()]
+
+
 def scrape_polygon_bl4_codes(existing_codes_set):
     url = "https://www.polygon.com/borderlands-4-active-shift-codes-redeem/"
-    _L.info("Requesting Polygon BL4 codes: " + url)
+    _L.info("Requesting Polygon BL4 codes: %s", url)
     r = fetch_source_page(url)
     try:
         soup = BeautifulSoup(r.content, "html.parser")
-
-        # 1) Try the exact id-based approach first (legacy)
-        header = soup.find(
-            lambda tag: tag.name in ["h1", "h2", "h3", "h4"]
-            and tag.get("id") == "all-borderlands-4-shift-codes"
-        )
-
-        # 2) If not found, try to find a header whose text mentions Borderlands 4 and shift/shift codes
-        if not header:
-            for tag in soup.find_all(["h1", "h2", "h3", "h4"]):
-                txt = tag.get_text(" ", strip=True).lower()
-                if "borderlands 4" in txt and "shift" in txt:
-                    header = tag
-                    break
-
+        code_re = re.compile(r"(?<![A-Za-z0-9-])[A-Za-z0-9]{5}(?:-[A-Za-z0-9]{5}){4}(?![A-Za-z0-9-])")
         codes = []
-        parsed_total = 0
-        duplicates_existing = 0
-        duplicates_inpage = 0
-
-        # Helper to parse LI text for a code + reward
-        def parse_li_text(text):
-            # find a 5x5 code anywhere in the text
-            code_match = re.search(r"([A-Za-z0-9]{5}(?:-[A-Za-z0-9]{5}){4})", text)
-            if not code_match:
-                return None
-            code = code_match.group(1).upper()
-            # reward is often in parentheses — if present, grab it
-            reward_match = re.search(r"\(([^)]+)\)", text)
-            reward = reward_match.group(1).strip() if reward_match else "Unknown"
-            return {
-                "code": code,
-                "reward": reward,
-                "expires": "Unknown",
-                "expired": False,
-            }
-
-        # If we found a header, try to parse the immediate list after it
-        if header:
-            ul = header.find_next(["ul", "ol"])
-            if ul:
-                _L.debug("Polygon BL4: scanning list after detected header")
-                for li in ul.find_all("li"):
-                    text = li.get_text(" ", strip=True)
-                    parsed = parse_li_text(text)
-                    if not parsed:
-                        _L.debug("Polygon BL4: could not parse li: %s", text)
-                        continue
-                    parsed_total += 1
-                    if parsed["code"] in existing_codes_set:
-                        duplicates_existing += 1
-                        _L.debug(
-                            "Polygon BL4: Skipping duplicate code (already present): %s",
-                            parsed["code"],
-                        )
-                        continue
-                    if any(c["code"] == parsed["code"] for c in codes):
-                        duplicates_inpage += 1
-                        _L.debug(
-                            "Polygon BL4: Skipping duplicate code (in-page): %s",
-                            parsed["code"],
-                        )
-                        continue
-                    codes.append(parsed)
-            else:
-                _L.debug("Polygon BL4: header found but no following list element")
-
-        # Fallback: scan all lists on the page if nothing matched so far
-        if not codes:
-            _L.debug(
-                "Polygon BL4: header-based parse yielded no codes, scanning all lists as fallback"
-            )
-            for ul in soup.find_all(["ul", "ol"]):
-                for li in ul.find_all("li"):
-                    text = li.get_text(" ", strip=True)
-                    parsed = parse_li_text(text)
-                    if not parsed:
-                        continue
-                    parsed_total += 1
-                    if parsed["code"] in existing_codes_set:
-                        duplicates_existing += 1
-                        continue
-                    if any(c["code"] == parsed["code"] for c in codes):
-                        duplicates_inpage += 1
-                        continue
-                    codes.append(parsed)
-
-        new_count = len(codes)
-        # Report new codes and duplicate counts as standard info output
-        _L.info(
-            "Polygon BL4: Found %d new candidate codes (parsed %d candidates, %d duplicates already present, %d duplicates in-page)",
-            new_count,
-            parsed_total,
-            duplicates_existing,
-            duplicates_inpage,
-        )
+        for li in soup.find_all("li"):
+            if li.find_parent(["nav", "aside", "footer"]):
+                continue
+            headings = section_headings(li)
+            # No broad retry scan just because an active list was all duplicates.
+            if any(explicitly_expired(h) for h in headings):
+                continue
+            if any((games := mentioned_games(h)) and "Borderlands 4" not in games for h in headings):
+                continue
+            text = li.get_text(" ", strip=True)
+            rm = re.search(r"\(([^)]+)\)", text)
+            for match in code_re.findall(text):
+                code = match.upper()
+                if code in existing_codes_set:
+                    continue
+                codes.append(dict(code=code, reward=rm.group(1).strip() if rm else "Unknown",
+                                  expires="Unknown", expired=li.find(["s", "del", "strike"]) is not None or explicitly_expired(text)))
+        codes = merge_candidate_rows(codes)
+        _L.info("Polygon BL4: %d candidate codes relative to other sources (not newly published codes)", len(codes))
         return codes
     except Exception as e:
-        _L.error(f"Polygon BL4: Error scraping codes: {e}")
+        _L.error("Polygon BL4: Error scraping codes: %s", e)
         return []
 
 
+def explicitly_expired(text):
+    text = re.sub(r"\b(?:not|never|no longer)\s+expired\b", "", text, flags=re.I)
+    return bool(re.search(r"\bexpired\b", text, re.I))
+
+
 def scrape_ign_bl4_codes(existing_codes_set):
-    """
-    Parse IGN wiki for Borderlands 4 SHiFT codes.
-    Strategy:
-      - fetch page, scan all tables (rows) and list items for any 5x5 code pattern
-      - extract reward from parentheses if present, detect 'expired' if strikethrough or text contains 'expired'
-      - return list of dicts matching other parsers: {code,reward,expires,expired}
-      - log counts: parsed candidates, duplicates already present, in-page duplicates, new found
-    """
+    """Read IGN reward cells and active/expired section context, including lists."""
     url = "https://www.ign.com/wikis/borderlands-4/Borderlands_4_SHiFT_Codes"
-    # always log intent to request before doing the network call so the entry appears in logs
-    _L.info("Requesting IGN BL4 codes: " + url)
+    _L.info("Requesting IGN BL4 codes: %s", url)
     r = fetch_source_page(url)
     try:
         soup = BeautifulSoup(r.content, "html.parser")
-
-        code_re = re.compile(r"([A-Za-z0-9]{5}(?:-[A-Za-z0-9]{5}){4})")
+        code_re = re.compile(r"(?<![A-Za-z0-9-])[A-Za-z0-9]{5}(?:-[A-Za-z0-9]{5}){4}(?![A-Za-z0-9-])")
         codes = []
-        parsed_total = 0
-        duplicates_existing = 0
-        duplicates_inpage = 0
-
-        def extract_from_text(text, row_tag=None):
-            m = code_re.search(text)
-            if not m:
-                return None
-            code = m.group(1).upper()
-            # reward in parentheses if present
+        seen = set()
+        nodes = soup.find_all(["tr", "li"])
+        for node in nodes:
+            if node.find_parent(["nav", "aside", "footer"]) or (node.name == "li" and node.find_parent("table")):
+                continue
+            text = node.get_text(" ", strip=True)
+            matches = code_re.findall(text)
+            if not matches:
+                continue
+            headings = section_headings(node)
+            if any((games := mentioned_games(h)) and "Borderlands 4" not in games for h in headings):
+                continue
+            fields = {}
+            if node.name == "tr":
+                table = node.find_parent("table")
+                fields = remap_dict_keys(dict(zip(table_headers(table), (
+                    cell.get_text(" ", strip=True) for cell in node.find_all("td", recursive=False)))))
             rm = re.search(r"\(([^)]+)\)", text)
-            reward = rm.group(1).strip() if rm else "Unknown"
-            # detect expired via explicit word or <s> in the provided tag if available
-            expired = False
-            if row_tag is not None:
-                if row_tag.find("s") is not None:
-                    expired = True
-            if "expired" in text.lower():
-                expired = True
-            return {
-                "code": code,
-                "reward": reward,
-                "expires": "Unknown",
-                "expired": expired,
-            }
-
-        # 1) Scan all tables' rows
-        for table in soup.find_all("table"):
-            tbody = table.find("tbody") or table
-            for tr in tbody.find_all("tr"):
-                row_text = tr.get_text(" ", strip=True)
-                parsed_total += 1
-                parsed = extract_from_text(row_text, tr)
-                if not parsed:
+            reward = fields.get("reward") or (rm.group(1).strip() if rm else "Unknown")
+            expired = node.find(["s", "del", "strike"]) is not None
+            expired = expired or explicitly_expired(text) or any(explicitly_expired(h) for h in headings)
+            for match in matches:
+                code = match.upper()
+                if code in existing_codes_set:
                     continue
-                if parsed["code"] in existing_codes_set:
-                    duplicates_existing += 1
-                    continue
-                if any(c["code"] == parsed["code"] for c in codes):
-                    duplicates_inpage += 1
-                    continue
+                seen.add(code)
+                parsed = dict(code=code, reward=reward, expires=fields.get("expires") or "Unknown", expired=expired)
+                parsed.update(expiry_metadata(parsed))
                 codes.append(parsed)
-
-        # 2) Fallback: scan list items across the page
-        for ul in soup.find_all(["ul", "ol"]):
-            for li in ul.find_all("li"):
-                li_text = li.get_text(" ", strip=True)
-                parsed_total += 1
-                parsed = extract_from_text(li_text, li)
-                if not parsed:
-                    continue
-                if parsed["code"] in existing_codes_set:
-                    duplicates_existing += 1
-                    continue
-                if any(c["code"] == parsed["code"] for c in codes):
-                    duplicates_inpage += 1
-                    continue
-                codes.append(parsed)
-
-        new_count = len(codes)
-        _L.info(
-            "IGN BL4: Found %d new candidate codes (parsed %d candidates, %d duplicates already present, %d duplicates in-page)",
-            new_count,
-            parsed_total,
-            duplicates_existing,
-            duplicates_inpage,
-        )
-        if parsed_total == 0:
-            # No tables or lists at all usually means IGN served a bot-check or
-            # stripped page rather than the wiki, so make it visible in the logs.
-            _L.warning(
-                "IGN BL4: Page had no tables or lists to parse; IGN may have served a "
-                "blocked or empty page (HTTP %s, %d bytes)",
-                getattr(r, "status_code", "unknown"),
-                len(r.content or b""),
-            )
+        codes = merge_candidate_rows(codes)
+        _L.info("IGN BL4: %d candidate codes relative to other sources (not newly published codes)", len(codes))
+        if not nodes:
+            _L.warning("IGN BL4: Page had no tables or lists to parse; IGN may have served a blocked or empty page (HTTP %s, %d bytes)",
+                       getattr(r, "status_code", "unknown"), len(r.content or b""))
         return codes
     except Exception as e:
-        _L.error(f"IGN BL4: Error scraping codes: {e}")
+        _L.error("IGN BL4: Error scraping codes: %s", e)
         return []
 
 
@@ -901,7 +764,6 @@ def scrape_xsmash_codes(existing_codes_set):
                     continue
                 if any(c["code"] == code for c in candidates):
                     duplicates_inpage += 1
-                    continue
 
                 raw_title = title_match.group("title") if title_match else None
                 reward = "Unknown"
@@ -926,39 +788,23 @@ def scrape_xsmash_codes(existing_codes_set):
                 expires_str = "Unknown"
                 expired_flag = False
                 if expires_raw:
-                    nums = [
-                        n.strip()
-                        for n in re.split(r"\s*,\s*", expires_raw)
-                        if n.strip()
-                    ]
+                    expires_str = expires_raw.strip()
                     try:
-                        nums_int = [int(float(n)) for n in nums[:6]]
-                        year = nums_int[0]
-                        month = nums_int[1] if len(nums_int) > 1 else 1
-                        day = nums_int[2] if len(nums_int) > 2 else 1
-                        hour = nums_int[3] if len(nums_int) > 3 else 0
-                        minute = nums_int[4] if len(nums_int) > 4 else 0
-                        second = nums_int[5] if len(nums_int) > 5 else 0
-                        if month == 0:
-                            month = 1
-                        if month > 12:
-                            month = max(1, min(12, month))
-                        try:
-                            dt = datetime(
-                                year,
-                                month,
-                                day,
-                                hour,
-                                minute,
-                                second,
-                                tzinfo=timezone.utc,
-                            )
-                            expires_str = dt.isoformat()
-                            expired_flag = datetime.now(timezone.utc) > dt
-                        except Exception:
-                            expires_str = expires_raw.strip()
-                    except Exception:
-                        expires_str = expires_raw.strip()
+                        args = [n.strip() for n in expires_raw.split(",")]
+                        if not 3 <= len(args) <= 7:
+                            raise ValueError("incomplete createDate arguments")
+                        if not all(re.fullmatch(r"[+-]?\d+", n) for n in args[:6]):
+                            raise ValueError("noninteger createDate date")
+                        date_parts = [int(n) for n in args[:6]]
+                        date_parts += [0] * (6 - len(date_parts))
+                        offset = float(args[6]) if len(args) == 7 else 0
+                        # Source helper uses one-based months, then subtracts its
+                        # seventh argument (hours) from Date.UTC, including rollover.
+                        dt = datetime(*date_parts, tzinfo=timezone.utc) - timedelta(hours=offset)
+                        expires_str = dt.isoformat()
+                        expired_flag = datetime.now(timezone.utc) >= dt
+                    except (ValueError, OverflowError):
+                        pass
 
                 candidates.append(
                     {
@@ -973,9 +819,10 @@ def scrape_xsmash_codes(existing_codes_set):
             _L.debug("xsmash: no supported data arrays found in page")
             return []
 
+        candidates = merge_candidate_rows(candidates)
         new_count = len(candidates)
         _L.info(
-            "xsmash: Found %d new candidate codes (parsed %d candidates, %d duplicates already present, %d duplicates in-page)",
+            "xsmash: %d candidate codes relative to other sources; not newly published codes (parsed %d rows, %d excluded by caller, %d duplicate rows merged)",
             new_count,
             parsed_total,
             duplicates_existing,
@@ -1024,24 +871,56 @@ def parse_schedule_arg(schedule_str):
             return None
 
 
+def semantic_records(document):
+    """Order/duplicate insensitive version-2 record data, not scrape diagnostics."""
+    fields = ("code", "type", "game", "platform", "reward", "archived", "expires", "expired", "link")
+    records = set()
+    for entry in previous_entries(document):
+        normalized = {field: entry.get(field) for field in fields}
+        normalized["code"] = canonical_code(entry.get("code")) or entry.get("code")
+        records.add(json.dumps(normalized, sort_keys=True, default=str))
+    return records
+
+
+def valid_baseline(document):
+    return (isinstance(document, list) and len(document) == 1 and isinstance(document[0], dict)
+            and isinstance(document[0].get("meta", {}), dict)
+            and isinstance(document[0].get("codes"), list)
+            and all(isinstance(entry, dict) for entry in document[0]["codes"]))
+
+
 def main(args):
 
-    # Setup json output folder
-    makedirs(path.join(DIRNAME, "data"), exist_ok=True)
-    Path("data/shiftcodes.json").touch()
-
-    # print(json.dumps(webpages,indent=2, default=str))
-    codes_inc_expired = []
-    codes_excl_expired = []
-    code_tables = []
-
-    # Read in the previous codes so we can retain timestamps and know how many are new
-    with open(SHIFTCODESJSONPATH, "rb") as f:
+    publishing = bool(args.user and args.repo and args.token)
+    publication = None
+    if publishing:
+        if Github is None:
+            _L.error("PyGithub is not installed; cannot load publication baseline. Aborting before scraping.")
+            return
+        # The actual publication target, not a local preview, supplies history.
+        # Freeze its path/SHA before scraping: concurrent writers must conflict,
+        # never be overwritten using a freshly fetched SHA for an older candidate.
         try:
-            previous_codes = json.loads(f.read())
-        except:
+            g = Github(args.token)
+            repo = g.get_repo(args.user + "/" + args.repo)
+            contents = repo.get_contents("shiftcodes.json", ref="main")
+            previous_codes = json.loads(contents.decoded_content)
+            publication = (repo, contents.path, contents.sha)
+        except Exception:
+            raise RuntimeError("Unable to read remote publication baseline; aborting before scraping") from None
+        if not valid_baseline(previous_codes):
+            raise ValueError("Invalid remote publication baseline; aborting before scraping")
+    else:
+        # Only a local no-publish run may bootstrap without published history.
+        try:
+            with open(SHIFTCODESJSONPATH, "rb") as f:
+                previous_codes = json.load(f)
+        except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
             previous_codes = None
-            pass
+        if not valid_baseline(previous_codes):
+            _L.warning("Missing or invalid local baseline; bootstrapping without published history (no publication)")
+            previous_codes = [{"meta": {"version": "2"}, "codes": []}]
+    code_tables = []
     # Prepare migrations without consuming their publication flag on an aborted fetch.
     previous_codes, migration_performed = run_migrations_on_shiftfile(
         SHIFTCODESJSONPATH, previous_codes, persist=False
@@ -1051,95 +930,34 @@ def main(args):
     for webpage in webpages:
         code_tables.append(scrape_codes(webpage))
 
-    # Convert the normalised Dictionary into the denormalised autoshift structure
+    # Secondary sources are independent containers with their own provenance.
+    # Fetch all metadata: using a discovery-only dedup set here would discard
+    # stronger expiry/reward evidence for codes already found by another source.
+    secondary_sources = [
+        (scrape_polygon_bl4_codes, "Polygon", "https://www.polygon.com/borderlands-4-active-shift-codes-redeem/"),
+        (scrape_ign_bl4_codes, "IGN", "https://www.ign.com/wikis/borderlands-4/Borderlands_4_SHiFT_Codes"),
+        (scrape_xsmash_codes, "xsmash", "https://xsmashx88x.github.io/bl4shiftcodes/"),
+    ]
+    known_bl4 = {canonical_code(row.get("code")) for tables in code_tables for table in tables
+                 if table.get("game") == "Borderlands 4" for row in table.get("codes", [])}
+    for parse, name, url in secondary_sources:
+        rows = parse(set())
+        observed = {code for row in rows if (code := canonical_code(row.get("code")))}
+        _L.info("%s BL4: %d candidates relative to other sources, %d matching codes retained for metadata merge; not newly published counts",
+                name, len(observed - known_bl4), len(observed & known_bl4))
+        known_bl4.update(observed)
+        code_tables.append([dict(game="Borderlands 4", platform="universal", sourceURL=url,
+                                 archived=datetime.now(timezone.utc), codes=rows,
+                                 platform_authoritative=True, platform_explicit=False)])
     codes_inc_expired = generateAutoshiftJSON(code_tables, previous_codes, True)
     codes_excl_expired = generateAutoshiftJSON(code_tables, previous_codes, False)
 
-    # --- Polygon BL4 scraper: run after all other parsers ---
-    # Build a set of all codes already present (case-insensitive)
-    existing_codes_set = set()
-    for code_entry in codes_inc_expired[0].get("codes", []):
-        code_val = code_entry.get("code")
-        if code_val:
-            existing_codes_set.add(code_val.upper())
-
-    polygon_bl4_codes = scrape_polygon_bl4_codes(existing_codes_set)
-    if polygon_bl4_codes:
-        # Find the Borderlands 4 universal code_table in code_tables
-        for code_table_list in code_tables:
-            for code_table in code_table_list:
-                if (
-                    code_table.get("game") == "Borderlands 4"
-                    and code_table.get("platform") == "universal"
-                ):
-                    # Add new codes to this table
-                    code_table["codes"].extend(polygon_bl4_codes)
-                    _L.info(
-                        f"Polygon BL4: Added {len(polygon_bl4_codes)} codes to Borderlands 4 universal"
-                    )
-                    break
-
-        # Re-generate the output JSONs with the new codes included
-        codes_inc_expired = generateAutoshiftJSON(code_tables, previous_codes, True)
-        codes_excl_expired = generateAutoshiftJSON(code_tables, previous_codes, False)
-
-    # --- IGN BL4 scraper: run after Polygon (rebuild existing set from latest data) ---
-    existing_codes_set = set()
-    for code_entry in codes_inc_expired[0].get("codes", []):
-        code_val = code_entry.get("code")
-        if code_val:
-            existing_codes_set.add(code_val.upper())
-
-    # log the invocation from main so it's visible in the main flow
-    _L.info("Invoking IGN BL4 parser")
-    ign_bl4_codes = scrape_ign_bl4_codes(existing_codes_set)
-    if ign_bl4_codes:
-        for code_table_list in code_tables:
-            for code_table in code_table_list:
-                if (
-                    code_table.get("game") == "Borderlands 4"
-                    and code_table.get("platform") == "universal"
-                ):
-                    code_table["codes"].extend(ign_bl4_codes)
-                    _L.info(
-                        f"IGN BL4: Added {len(ign_bl4_codes)} codes to Borderlands 4 universal"
-                    )
-                    break
-
-        # Re-generate the output JSONs with the new codes included
-        codes_inc_expired = generateAutoshiftJSON(code_tables, previous_codes, True)
-        codes_excl_expired = generateAutoshiftJSON(code_tables, previous_codes, False)
-
-    # --- xsmashx88x GH-Pages scraper: run after IGN (rebuild existing set from latest data) ---
-    existing_codes_set = set()
-    for code_entry in codes_inc_expired[0].get("codes", []):
-        code_val = code_entry.get("code")
-        if code_val:
-            existing_codes_set.add(code_val.upper())
-
-    xsmash_codes = scrape_xsmash_codes(existing_codes_set)
-    if xsmash_codes:
-        for code_table_list in code_tables:
-            for code_table in code_table_list:
-                if (
-                    code_table.get("game") == "Borderlands 4"
-                    and code_table.get("platform") == "universal"
-                ):
-                    code_table["codes"].extend(xsmash_codes)
-                    _L.info(
-                        f"xsmash: Added {len(xsmash_codes)} codes to Borderlands 4 universal"
-                    )
-                    break
-
-        # Re-generate the output JSONs with the new codes included
-        codes_inc_expired = generateAutoshiftJSON(code_tables, previous_codes, True)
-        codes_excl_expired = generateAutoshiftJSON(code_tables, previous_codes, False)
-
     # Keep previously published codes that no source returned this run
     carried_count = carry_forward_previous_codes(
-        codes_inc_expired, previous_codes, True
+        codes_inc_expired, previous_codes, True, platform_mappings=authoritative_platforms(code_tables)
     )
-    carry_forward_previous_codes(codes_excl_expired, previous_codes, False)
+    carry_forward_previous_codes(codes_excl_expired, previous_codes, False,
+                                 platform_mappings=authoritative_platforms(code_tables))
     if carried_count:
         _L.info(
             "Carried forward %d previously published codes not seen this run",
@@ -1154,57 +972,42 @@ def main(args):
         + " new codes."
     )
 
-    # Write out the file even if no new codes so we can track last scrape time
-    with open(SHIFTCODESJSONPATH, "w") as write_file:
-        json.dump(codes_inc_expired, write_file, indent=2, default=str)
+    # Serialize before opening any output; failed publication leaves the previous
+    # baseline intact so a later run can retry the same semantic correction.
+    serialized = json.dumps(codes_inc_expired, indent=2, default=str)
 
     # Commit the new file to GitHub publically if the args are set:
-    if args.user and args.repo and args.token:
-        if Github is None:
-            _L.error(
-                "PyGithub is not installed. Skipping GitHub publish for %s/%s.",
-                args.user,
-                args.repo,
-            )
-            return
-        # Only commit if there are new codes or if a migration was performed
-        if (
-            codes_inc_expired[0].get("meta").get("newcodecount") > 0
-            or migration_performed
-        ):
-            _L.info("Connecting to GitHub repo: " + args.user + "/" + args.repo)
-            # Connect to GitHub
-            file_path = SHIFTCODESJSONPATH
-            g = Github(args.token)
-            repo = g.get_repo(args.user + "/" + args.repo)
+    if publication is not None:
+        repo, publication_path, publication_sha = publication
+        # Corrections matter even when no game/code pair is newly discovered.
+        if semantic_records(codes_inc_expired) != semantic_records(previous_codes) or migration_performed:
+            file_to_commit = serialized.encode("utf-8")
 
-            # Read in the latest file
-            _L.info("Read in shiftcodes file")
-            with open(file_path, "rb") as f:
-                file_to_commit = f.read()
-
-            # Push to GitHub:
+            # Push once against the authoritative baseline's frozen SHA.
             _L.info("Push and Commit")
-            contents = repo.get_contents(
-                "shiftcodes.json", ref="main"
-            )  # Retrieve old file to get its SHA and path
             commit_msg = (
                 "added new codes"
                 if codes_inc_expired[0].get("meta").get("newcodecount") > 0
-                else "migrated shiftcodes file"
+                else "migrated shiftcodes file" if migration_performed else "corrected shiftcodes metadata"
             )
             commit_return = repo.update_file(
-                contents.path,
+                publication_path,
                 commit_msg,
                 file_to_commit,
-                contents.sha,
+                publication_sha,
                 branch="main",
             )  # Add, commit and push branch
             _L.info("GitHub result: " + str(commit_return))
         else:
             _L.info(
-                "Not committing to GitHub as there are no new codes and no migration."
+                "Not committing to GitHub: no meaningful record changes or migration."
             )
+
+    target = Path(SHIFTCODESJSONPATH)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    pending = target.with_name(target.name + ".tmp")
+    pending.write_text(serialized, encoding="utf-8")
+    pending.replace(target)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@ name: Run autoshift scraper
 
 on:
   schedule:
-    # every 40m
+    # Hourly, at minute 40 (UTC); GitHub may delay scheduled starts.
     - cron: '40 * * * *'
   workflow_dispatch: {}
 
@@ -35,11 +35,22 @@ jobs:
             if curl -fsSL "$RAW_URL" -o data/shiftcodes.json; then
               echo "Downloaded shiftcodes.json to data/shiftcodes.json"
             else
-              # fallback to an empty valid structure to avoid parser errors
-              echo "[] " > data/shiftcodes.json
-              echo "Failed to download shiftcodes.json; wrote empty array to data/shiftcodes.json"
+              echo "::error::Failed to download publication baseline; refusing to erase history"
+              exit 1
             fi
           fi
+          # Fail closed on a successful HTTP response containing corrupt/empty JSON.
+          python3 - <<'PY'
+          import json
+          with open("data/shiftcodes.json") as f:
+              data = json.load(f)
+          valid = (isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict)
+                   and isinstance(data[0].get("meta", {}), dict)
+                   and isinstance(data[0].get("codes"), list)
+                   and all(isinstance(entry, dict) for entry in data[0]["codes"]))
+          if not valid:
+              raise SystemExit("Invalid publication baseline; refusing to erase history")
+          PY
 
       - name: Set up Python
         uses: actions/setup-python@v7

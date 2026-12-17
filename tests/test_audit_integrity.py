@@ -1,0 +1,741 @@
+"""Offline regressions from the December 2026 source audit (minimal excerpts)."""
+import copy
+import json
+import re
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import autoshift_scraper as scraper
+
+A = "AAAAA-BBBBB-CCCCC-DDDDD-EEEEE"
+B = "FFFFF-GGGGG-HHHHH-IIIII-JJJJJ"
+C = "KKKKK-LLLLL-MMMMM-NNNNN-OOOOO"
+
+
+def response(monkeypatch, html):
+    monkeypatch.setattr(scraper, "fetch_source_page", lambda url: SimpleNamespace(
+        content=html.encode(), text=html, status_code=200))
+
+
+def table(codes, platform="universal", game="Borderlands 4", **extra):
+    return dict(game=game, platform=platform, codes=codes,
+                sourceURL="https://example.invalid/primary", archived="2025-01-01T00:00:00+00:00", **extra)
+
+
+def row(code=A, **extra):
+    return dict(code=code, reward="1 Key", expires="Unknown", expired=False, **extra)
+
+
+def previous(*codes):
+    return [{"meta": {"version": "2"}, "codes": list(codes)}]
+
+
+@pytest.mark.parametrize("filename,game,platforms", [('borderlands-4-layout.html', 'Borderlands 4', ['universal', 'universal', 'universal']), ('borderlands-game-of-the-year-edition-layout.html', 'Borderlands: Game of the Year Edition', ['universal', 'universal', 'universal', 'universal']), ('borderlands-2-layout.html', 'Borderlands 2', ['universal', 'universal', 'universal', 'universal', 'pc', 'xbox', 'Playstation', 'universal']), ('borderlands-3-layout.html', 'Borderlands 3', ['universal', 'universal', 'universal', 'universal', 'universal', 'universal', 'universal']), ('borderlands-the-pre-sequel-layout.html', 'Borderlands The Pre-Sequel', ['universal', 'universal', 'universal', 'universal', 'pc', 'Playstation', 'xbox']), ('tiny-tina-s-wonderlands-layout.html', "Tiny Tina's Wonderlands", ['universal', 'universal', 'universal', 'universal'])])
+def test_cached_article_layout_coverage(monkeypatch, filename, game, platforms, caplog):
+    html = (Path(__file__).parent / "fixtures" / filename).read_text()
+    response(monkeypatch, html)
+    config = next(p for p in scraper.webpages if p["game"] == game)
+    tables = scraper.scrape_codes(config)
+    assert [t["platform"] for t in tables] == platforms
+    assert all(t["codes"] for t in tables)
+    assert "figures=" in caplog.text and "tables=" in caplog.text
+    assert "selected=" in caplog.text and "skipped=" in caplog.text
+
+
+def test_section_platform_overrides_reused_header_without_positional_config(monkeypatch):
+    html = f"""<article><h2>BLTPS PlayStation SHiFT Codes</h2>
+    <table><tr><th>Reward</th><th>PC SHiFT Code</th></tr><tr><td>5 Keys</td><td>{A}</td></tr></table>
+    <h2>Borderlands 3 SHiFT Codes</h2><table><tr><th>Reward</th><th>SHiFT Code</th></tr>
+    <tr><td>Other game</td><td>{B}</td></tr></table></article>"""
+    response(monkeypatch, html)
+    tables = scraper.scrape_codes(dict(game="Borderlands The Pre-Sequel", sourceURL="https://example.invalid"))
+    assert [(t["platform"], t["codes"][0]["code"]) for t in tables] == [("Playstation", A)]
+
+
+@pytest.mark.parametrize("baseline", [None, [], [{}], [{"codes": None}], {}, [None]])
+def test_generator_tolerates_empty_or_malformed_baseline(baseline):
+    result = scraper.generateAutoshiftJSON([[table([row()])]], baseline, True)
+    assert result[0]["codes"][0]["code"] == A
+
+
+def test_generator_stores_canonical_code_and_deduplicates_game_platform():
+    tables = [[table([row("  " + A.lower() + "  "), row(A), row("invalid")], "pc"),
+               table([row(A)], game="Borderlands 2")]]
+    original = copy.deepcopy(tables)
+    result = scraper.generateAutoshiftJSON(tables, previous(), True)
+    assert [(c["game"], c["code"], c["platform"]) for c in result[0]["codes"]] == [
+        ("Borderlands 4", A, "steam"), ("Borderlands 4", A, "epic"), ("Borderlands 2", A, "universal")]
+    assert result[0]["meta"]["newcodecount"] == 2
+    assert tables == original
+
+
+def isolated_main(monkeypatch, tmp_path, baseline, primary, supplements=None):
+    (tmp_path / "data").mkdir(exist_ok=True)
+    output = tmp_path / "data" / "shiftcodes.json"
+    output.write_text(json.dumps(baseline))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(scraper, "DIRNAME", str(tmp_path))
+    monkeypatch.setattr(scraper, "scrape_codes", lambda page: primary if page["game"] == "Borderlands 4" else [])
+    for name in ["scrape_polygon_bl4_codes", "scrape_ign_bl4_codes", "scrape_xsmash_codes"]:
+        monkeypatch.setattr(scraper, name, (supplements or {}).get(name, lambda existing: []))
+    monkeypatch.setattr(scraper.requests, "get", Mock(side_effect=AssertionError("network forbidden")))
+    scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+    return json.loads(output.read_text())
+
+
+def fake_publisher(monkeypatch, baseline, sha="inert"):
+    """Offline ContentFile contract: decoded bytes, repository path and blob SHA."""
+    github = Mock()
+    remote = github.return_value.get_repo.return_value
+    remote.get_contents.return_value = SimpleNamespace(
+        decoded_content=json.dumps(baseline).encode("utf-8"), path="shiftcodes.json", sha=sha)
+    monkeypatch.setattr(scraper, "Github", github)
+    return github, remote
+
+
+def test_local_preview_does_not_consume_remote_correction(monkeypatch, tmp_path):
+    old = dict(row(), game="Borderlands 4", platform="universal", type="shift",
+               archived="2019-01-01", link="https://example.invalid/primary")
+    baseline = previous(old)
+    primary = [table([dict(row(), reward="Corrected Skin")])]
+    preview = isolated_main(monkeypatch, tmp_path, baseline, primary)
+    assert preview[0]["codes"][0]["reward"] == "Corrected Skin"
+    github, remote = fake_publisher(monkeypatch, baseline)
+    scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
+    remote.update_file.assert_called_once()
+    payload = json.loads(remote.update_file.call_args.args[2])
+    assert payload[0]["meta"]["newcodecount"] == 0
+    assert payload[0]["codes"][0]["reward"] == "Corrected Skin"
+    github.assert_called_once_with("unused")
+    github.return_value.get_repo.assert_called_once_with("unused/unused")
+    remote.get_contents.assert_called_once_with("shiftcodes.json", ref="main")
+
+
+@pytest.mark.parametrize("correct_reward", [False, True])
+def test_remote_advance_is_authoritative_over_stale_local_history(monkeypatch, tmp_path, correct_reward):
+    old = dict(row(), game="Borderlands 4", platform="universal", type="shift",
+               archived="2019-01-01", link="https://example.invalid/primary")
+    primary = [table([row(), row(B)])]
+    isolated_main(monkeypatch, tmp_path, previous(old), primary)
+    if correct_reward:
+        primary[0]["codes"][0]["reward"] = "Corrected Skin"
+    marked = dict(old, archived="2018-01-01", expired=True, expires="2020-01-01")
+    remote_history = previous(marked, dict(old, code=B), dict(old, code=C))
+    _, remote = fake_publisher(monkeypatch, remote_history)
+    scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
+    result = json.loads((tmp_path / "data/shiftcodes.json").read_text())
+    bycode = {entry["code"]: entry for entry in result[0]["codes"]}
+    assert bycode[A]["expired"] is True
+    assert bycode[A]["expires"] == "2020-01-01"
+    assert bycode[A]["archived"] == "2018-01-01"
+    assert bycode[C] == remote_history[0]["codes"][2]
+    assert result[0]["meta"]["newcodecount"] == 0
+    remote.get_contents.assert_called_once_with("shiftcodes.json", ref="main")
+    if correct_reward:
+        remote.update_file.assert_called_once()
+        assert json.loads(remote.update_file.call_args.args[2]) == result
+    else:
+        remote.update_file.assert_not_called()
+
+
+def test_publication_freezes_remote_sha_before_scraping_and_conflicts_without_retry(monkeypatch, tmp_path):
+    primary = [table([row()])]
+    baseline = isolated_main(monkeypatch, tmp_path, previous(), primary)
+    output = tmp_path / "data/shiftcodes.json"
+    original = output.read_bytes()
+    _, remote = fake_publisher(monkeypatch, baseline, sha="before-scrape")
+    events = []
+    contents = remote.get_contents.return_value
+    def read_remote(*args, **kwargs):
+        events.append("read")
+        return copy.copy(contents)
+    remote.get_contents.side_effect = read_remote
+    def scrape(page):
+        events.append("scrape")
+        # Simulate another writer while this candidate is being built.
+        contents.sha = "concurrent-advance"
+        return [table([dict(row(), reward="Corrected Skin")])] if page["game"] == "Borderlands 4" else []
+    monkeypatch.setattr(scraper, "scrape_codes", scrape)
+    def update(path, message, payload, sha, **kwargs):
+        events.append("update")
+        assert sha == "before-scrape"
+        raise RuntimeError("offline SHA conflict")
+    remote.update_file.side_effect = update
+    with pytest.raises(RuntimeError, match="offline SHA conflict"):
+        scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
+    assert events[0] == "read"
+    remote.get_contents.assert_called_once_with("shiftcodes.json", ref="main")
+    remote.update_file.assert_called_once()
+    assert output.read_bytes() == original
+
+
+@pytest.mark.parametrize("local_content", [None, "not json", "[]"])
+def test_valid_remote_supplies_baseline_when_local_history_is_missing_or_invalid(monkeypatch, tmp_path, local_content):
+    primary = [table([row()])]
+    baseline = isolated_main(monkeypatch, tmp_path, previous(), primary)
+    output = tmp_path / "data/shiftcodes.json"
+    if local_content is None:
+        output.unlink()
+    else:
+        output.write_text(local_content)
+    _, remote = fake_publisher(monkeypatch, baseline)
+    scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
+    assert scraper.semantic_records(json.loads(output.read_text())) == scraper.semantic_records(baseline)
+    remote.get_contents.assert_called_once_with("shiftcodes.json", ref="main")
+    remote.update_file.assert_not_called()
+
+
+@pytest.mark.parametrize("remote_content", [b"not json", b"[]", b'[{"codes":null}]', b"\xff", None, "unreadable"])
+def test_invalid_remote_aborts_before_sources_or_local_writes(monkeypatch, tmp_path, remote_content):
+    primary = [table([row()])]
+    baseline = isolated_main(monkeypatch, tmp_path, previous(), primary)
+    output = tmp_path / "data/shiftcodes.json"
+    original = output.read_bytes()
+    _, remote = fake_publisher(monkeypatch, baseline)
+    if remote_content == "unreadable":
+        remote.get_contents.side_effect = RuntimeError("offline remote read failure")
+    else:
+        remote.get_contents.return_value.decoded_content = remote_content
+    fetches = []
+    for name in ["scrape_codes", "scrape_polygon_bl4_codes", "scrape_ign_bl4_codes", "scrape_xsmash_codes"]:
+        fetch = Mock(return_value=[])
+        fetches.append(fetch)
+        monkeypatch.setattr(scraper, name, fetch)
+    with pytest.raises((ValueError, RuntimeError), match="baseline"):
+        scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
+    for fetch in fetches:
+        fetch.assert_not_called()
+    remote.update_file.assert_not_called()
+    assert output.read_bytes() == original
+
+
+def test_main_reconciles_authoritative_platforms_preserves_absent_history(monkeypatch, tmp_path):
+    old = dict(row(), game="Borderlands 4", platform="xbox", type="shift", archived="2020-01-01T00:00:00+00:00", link="old")
+    baseline = previous(old, dict(old, platform="universal"), dict(old, code=B, platform="Playstation"))
+    primary = [table([row()], "pc", platform_authoritative=True, platform_explicit=True),
+               table([row()], "universal", platform_authoritative=True, platform_explicit=False),
+               table([row(C)], "universal", platform_authoritative=True, platform_explicit=False)]
+    result = isolated_main(monkeypatch, tmp_path, baseline, primary)
+    bycode = {c: [e for e in result[0]["codes"] if e["code"] == c] for c in [A, B, C]}
+    assert {e["platform"] for e in bycode[A]} == {"steam", "epic"}
+    assert all(e["archived"] == old["archived"] for e in bycode[A])
+    assert bycode[B] == [baseline[0]["codes"][2]]
+    assert {e["platform"] for e in bycode[C]} == {"universal"}
+    assert result[0]["meta"]["newcodecount"] == 1
+    assert baseline == previous(old, dict(old, platform="universal"), dict(old, code=B, platform="Playstation"))
+
+
+@pytest.mark.parametrize("expires,expected", [
+    ("Dec 8, 2026", True), ("September 11, 2020", True), ("Sept 11, 2020", True),
+    ("2020-01-01", True), ("2020-01-01T10:30:00-05:00", True),
+    ("Sept 11", False), ("???", False), ("Dec 15, 2026 ?", False), ("January 1, 2999", False)])
+def test_unambiguous_expiry_only_drives_expired(expires, expected):
+    raw = dict(row(), expires=expires)
+    result = scraper.generateAutoshiftJSON([[table([raw])]], previous(), True)
+    assert result[0]["codes"][0]["expired"] is expected
+    assert result[0]["codes"][0]["expires"] == expires
+    prior = dict(row(), game="Borderlands 4", platform="universal", expires="2000-01-01", expired=True)
+    merged = scraper.generateAutoshiftJSON([[table([raw])]], previous(prior), True)
+    assert merged[0]["codes"][0]["expires"] == "2000-01-01"
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_platform_correction_keeps_generic_universal_metadata_evidence(reverse):
+    specific = table([dict(row(), reward="Unknown")], "pc",
+                     platform_authoritative=True, platform_explicit=True)
+    generic = table([dict(row(), reward="Supplement Skin", expires="2020-01-01", expired=True)],
+                    platform_authoritative=True, platform_explicit=False)
+    generic["sourceURL"] = "https://example.invalid/generic-expired"
+    tables = [[specific, generic] if not reverse else [generic, specific]]
+    snapshot = copy.deepcopy(tables)
+    result = scraper.generateAutoshiftJSON(tables, previous(), True)
+    rows = result[0]["codes"]
+    assert {entry["platform"] for entry in rows} == {"steam", "epic"}
+    assert all((entry["expired"], entry["expires"], entry["reward"], entry["link"]) == (
+        True, "2020-01-01", "Supplement Skin", generic["sourceURL"]) for entry in rows)
+    assert scraper.generateAutoshiftJSON(tables, previous(), False)[0]["codes"] == []
+    assert tables == snapshot
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("xbox_authoritative", [False, True])
+def test_specific_platform_sibling_metadata_does_not_spread_to_pc(reverse, xbox_authoritative):
+    pc = table([dict(row(), reward="Unknown")], "pc",
+               platform_authoritative=True, platform_explicit=True)
+    xbox = table([dict(row(), reward="Xbox Skin", expires="2020-01-01", expired=True)], "xbox",
+                 platform_authoritative=xbox_authoritative, platform_explicit=True)
+    tables = [[pc, xbox] if not reverse else [xbox, pc]]
+    result = scraper.generateAutoshiftJSON(tables, previous(), True)[0]["codes"]
+    pc_rows = [entry for entry in result if entry["platform"] in {"steam", "epic"}]
+    assert len(pc_rows) == 2
+    assert all((entry["expired"], entry["expires"], entry["reward"]) == (
+        False, "Unknown", "Unknown") for entry in pc_rows)
+    assert {entry["platform"] for entry in result} == (
+        {"steam", "epic", "xbox"} if xbox_authoritative else {"steam", "epic"})
+    if xbox_authoritative:
+        xbox_row = next(entry for entry in result if entry["platform"] == "xbox")
+        assert (xbox_row["expired"], xbox_row["expires"], xbox_row["reward"]) == (
+            True, "2020-01-01", "Xbox Skin")
+
+
+@pytest.mark.parametrize("active_platform,expired_platform", [
+    ("pc", "xbox"), ("pc", "Playstation"), ("xbox", "pc"), ("Playstation", "pc")])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_platform_scoped_history_stays_isolated_across_identical_runs(active_platform, expired_platform, reverse):
+    active = table([dict(row(), reward="Unknown")], active_platform,
+                   platform_authoritative=True, platform_explicit=True)
+    expired = table([dict(row(), reward="Platform Skin", expires="2020-01-01", expired=True)],
+                    expired_platform, platform_authoritative=True, platform_explicit=True)
+    tables = [[active, expired] if not reverse else [expired, active]]
+    snapshot = copy.deepcopy(tables)
+    baseline = previous()
+    active_platforms = set(scraper.expanded_platforms(active_platform))
+    expired_platforms = set(scraper.expanded_platforms(expired_platform))
+    for run in range(3):
+        history_snapshot = copy.deepcopy(baseline)
+        result = scraper.generateAutoshiftJSON(tables, baseline, True)
+        rows = result[0]["codes"]
+        assert {entry["platform"] for entry in rows} == active_platforms | expired_platforms
+        for entry in rows:
+            expected = ((False, "Unknown", "Unknown") if entry["platform"] in active_platforms
+                        else (True, "2020-01-01", "Platform Skin"))
+            assert (entry["expired"], entry["expires"], entry["reward"]) == expected, (run, entry)
+        visible = scraper.generateAutoshiftJSON(tables, baseline, False)[0]["codes"]
+        assert {entry["platform"] for entry in visible} == active_platforms
+        assert result[0]["meta"]["newcodecount"] == (1 if run == 0 else 0)
+        assert baseline == history_snapshot
+        baseline = json.loads(json.dumps(result, default=str))
+    assert tables == snapshot
+
+
+@pytest.mark.parametrize("historical_platform,affected_platforms", [
+    ("pc", {"steam", "epic"}), ("steam", {"steam"}), ("epic", {"epic"}),
+    ("universal", {"steam", "epic"}), ("xbox", set()), ("Playstation", set())])
+def test_historical_metadata_scope_is_separate_from_game_code_archive_and_newness(historical_platform, affected_platforms):
+    prior = dict(row(), game="Borderlands 4", platform=historical_platform, type="shift",
+                 reward="Historical Skin", expires="2020-01-01", expired=True,
+                 archived="2019-01-01", link="https://example.invalid/history")
+    baseline = previous(prior)
+    original = copy.deepcopy(baseline)
+    tables = [[table([dict(row(), reward="Unknown")], "pc",
+                     platform_authoritative=True, platform_explicit=True)]]
+    result = scraper.generateAutoshiftJSON(tables, baseline, True)
+    mappings = scraper.authoritative_platforms(tables)
+    scraper.carry_forward_previous_codes(result, baseline, True, platform_mappings=mappings)
+    assert {entry["platform"] for entry in result[0]["codes"]} == {"steam", "epic"}
+    for entry in result[0]["codes"]:
+        expected = ((True, "2020-01-01", "Historical Skin") if entry["platform"] in affected_platforms
+                    else (False, "Unknown", "Unknown"))
+        assert (entry["expired"], entry["expires"], entry["reward"]) == expected
+        assert entry["archived"] == prior["archived"]
+    visible = scraper.generateAutoshiftJSON(tables, baseline, False)
+    scraper.carry_forward_previous_codes(visible, baseline, False, platform_mappings=mappings)
+    assert {entry["platform"] for entry in visible[0]["codes"]} == {"steam", "epic"} - affected_platforms
+    assert result[0]["meta"]["newcodecount"] == 0
+    assert baseline == original
+
+
+def test_previous_expired_and_explicit_expiry_survive_weak_current_metadata():
+    old = dict(row(), game="Borderlands 4", platform="universal", expired=True,
+               expires="2020-01-01T10:30:00+00:00", archived="2019-01-01", link="old")
+    tables = [[table([dict(row(), expires="January 1, 2999")])]]
+    original = copy.deepcopy(tables)
+    result = scraper.generateAutoshiftJSON(tables, previous(old), True)
+    assert result[0]["codes"][0]["expired"] is True
+    assert result[0]["codes"][0]["expires"] == old["expires"]
+    assert scraper.generateAutoshiftJSON(tables, previous(old), False)[0]["codes"] == []
+    assert tables == original
+
+
+def test_unseen_carried_codes_age_out_without_mutating_history():
+    old = dict(row(), game="Borderlands 4", platform="universal", expires="2020-01-01")
+    baseline = previous(old)
+    result = previous()
+    scraper.carry_forward_previous_codes(result, baseline, True)
+    assert result[0]["codes"][0]["expired"] is True
+    assert baseline[0]["codes"][0]["expired"] is False
+    active = previous()
+    scraper.carry_forward_previous_codes(active, baseline, False)
+    assert active[0]["codes"] == []
+
+
+@pytest.mark.parametrize("heading,expected", [
+    ("Expired SHiFT Codes", True), ("Not expired SHiFT Codes", False)])
+def test_mentalmars_section_expiration_applies_to_unstruck_unknown_rows(monkeypatch, heading, expected):
+    response(monkeypatch, f"""<article><h1>Borderlands 4</h1><h2>{heading}</h2>
+    <h3>Bonus Codes</h3><table><tr><th>SHiFT Code</th><th>Reward</th><th>Expires</th></tr>
+    <tr><td>{A}</td><td>Skin</td><td>Unknown</td></tr></table></article>""")
+    tables = scraper.scrape_codes(scraper.webpages[0])
+    assert len(tables) == 1
+    assert tables[0]["codes"] == [dict(code=A, reward="Skin", expires="Unknown", expired=expected)]
+    result = scraper.generateAutoshiftJSON([tables], previous(), True)
+    assert result[0]["codes"][0]["expired"] is expected
+    active = scraper.generateAutoshiftJSON([tables], previous(), False)[0]["codes"]
+    assert len(active) == (0 if expected else 1)
+
+
+def test_ign_section_expiration_and_actual_reward_columns(monkeypatch):
+    response(monkeypatch, (Path(__file__).parent / "fixtures/ign-sections.html").read_text())
+    codes = scraper.scrape_ign_bl4_codes(set())
+    assert codes[0]["reward"] == '"Mint Chipset" Vault Hunter Skin'
+    assert codes[0]["expired"] is False
+    assert codes[1]["code"] == "JZF3T-T36HB-KX3BK-33J33-HTS3Z"
+    assert codes[1]["expired"] is True
+
+
+def test_ign_expired_table_and_not_expired_list(monkeypatch):
+    response(monkeypatch, f"""<h2>Expired SHiFT codes</h2><table>
+    <tr><th>SHiFT Code</th><th>Reward</th><th>Expiry</th></tr>
+    <tr><td>{A}</td><td>3 Keys</td><td>2020-01-01</td></tr></table>
+    <h2>Active codes</h2><ul><li>{B} (Skin) Not expired</li></ul>""")
+    codes = scraper.scrape_ign_bl4_codes(set())
+    assert [(c["reward"], c["expires"], c["expired"]) for c in codes] == [
+        ("3 Keys", "2020-01-01", True), ("Skin", "Unknown", False)]
+
+
+def test_xsmash_seventh_timezone_argument_matches_create_date_helper(monkeypatch):
+    response(monkeypatch, """<script>
+    // Cached helper: new Date(Date.UTC(year, month-1, day, hour-timeZone, minute, second))
+    const GOLD_KEYS_DATA = [{code: "CS5BT-STF9R-B9KSW-ZBJ33-BZHZF",
+      expires: createDate(2026, 10, 30, 7, 25, 0, 1), title: "3 Golden Keys"}];
+    </script>""")
+    codes = scraper.scrape_xsmash_codes(set())
+    assert codes[0]["expires"] == "2026-10-30T06:25:00+00:00"
+    assert codes[0]["expired"] is True
+
+
+@pytest.mark.parametrize("args", ["2030", "2030, 13, 1, 0, 0, 0, 0", "2030, 0, 1"])
+def test_xsmash_does_not_repair_invalid_or_incomplete_dates(monkeypatch, args):
+    response(monkeypatch, f"<script>const GOLD_KEYS_DATA = [{{code: '{A}', expires: createDate({args}), title: 'Key'}}];</script>")
+    codes = scraper.scrape_xsmash_codes(set())
+    assert codes[0]["expires"] == args
+    assert codes[0]["expired"] is False
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_polygon_active_duplicates_merge_strong_metadata_in_both_orders(monkeypatch, reverse):
+    weak = f"<li>{A}</li>"
+    strong = f"<li><s>{A}</s> (Vault Hunter Skin)</li>"
+    first, second = (strong, weak) if reverse else (weak, strong)
+    response(monkeypatch, f"""<h2>Active Borderlands 4 SHiFT Codes</h2>
+    <ul>{first}</ul><h3>Cosmetic Codes</h3><ul>{second}</ul>
+    <h2>Expired Borderlands 4 SHiFT Codes</h2><ul>
+    <li>{B} (Expired-only fallback)</li><li>{A} (Unrelated expired reward)</li></ul>""")
+    monkeypatch.setattr(scraper.requests, "get", Mock(side_effect=AssertionError("network forbidden")))
+    assert scraper.scrape_polygon_bl4_codes(set()) == [dict(
+        code=A, reward="Vault Hunter Skin", expires="Unknown", expired=True)]
+    assert scraper.scrape_polygon_bl4_codes({A}) == []
+
+
+def test_polygon_duplicate_active_does_not_open_expired_fallback(monkeypatch):
+    response(monkeypatch, f"""<h2 id="all-borderlands-4-shift-codes">All Borderlands 4 Shift codes</h2>
+    <ul><li>{A} (Key)</li></ul><h2>Expired Borderlands 4 codes</h2><ul><li><s>{B}</s> (Key)</li></ul>""")
+    assert scraper.scrape_polygon_bl4_codes({A}) == []
+
+
+def test_polygon_scans_whole_active_section_not_unrelated_lists(monkeypatch):
+    response(monkeypatch, f"""<h2 id="all-borderlands-4-shift-codes">All Borderlands 4 Shift codes</h2>
+    <ul><li>{A} (Key)</li></ul><h3>Cosmetic codes</h3><ol><li>{B} (Skin)</li></ol>
+    <h2>Borderlands 3 codes</h2><ul><li>{C} (Other game)</li></ul>""")
+    assert [c["code"] for c in scraper.scrape_polygon_bl4_codes(set())] == [A, B]
+
+
+@pytest.mark.parametrize("primary", [[], [table([row()], game="Borderlands 2")]])
+def test_secondary_stands_alone_with_game_scoped_identity_and_provenance(monkeypatch, tmp_path, primary):
+    found = lambda existing: [] if A in existing else [row()]
+    result = isolated_main(monkeypatch, tmp_path, previous(), primary,
+                           {"scrape_ign_bl4_codes": found})
+    bl4 = [c for c in result[0]["codes"] if c["game"] == "Borderlands 4"]
+    assert len(bl4) == 1
+    assert bl4[0]["link"] == "https://www.ign.com/wikis/borderlands-4/Borderlands_4_SHiFT_Codes"
+
+
+def test_main_merges_later_metadata_before_deduplication(monkeypatch, tmp_path):
+    primary = [table([dict(row(), reward="Unknown")])]
+    result = isolated_main(monkeypatch, tmp_path, previous(), primary, {
+        "scrape_ign_bl4_codes": lambda existing: [] if A in existing else [dict(row(), reward="Vault Hunter Skin", expired=True)],
+        "scrape_xsmash_codes": lambda existing: [] if A in existing else [dict(row(), expires="2020-01-01T01:00:00+00:00")],
+    })
+    assert len(result[0]["codes"]) == 1
+    code = result[0]["codes"][0]
+    assert (code["reward"], code["expires"], code["expired"]) == ("Vault Hunter Skin", "2020-01-01T01:00:00+00:00", True)
+    assert code["link"] == "https://xsmashx88x.github.io/bl4shiftcodes/"
+    assert result[0]["meta"]["newcodecount"] == 1
+
+
+def test_merged_expiration_does_not_depend_on_source_order_or_mutate_inputs():
+    tables = [[table([row()]), table([dict(row(), expires="2020-01-01", expired=True)])]]
+    snapshot = copy.deepcopy(tables)
+    first = scraper.generateAutoshiftJSON(tables, previous(), True)[0]["codes"]
+    second = scraper.generateAutoshiftJSON([list(reversed(tables[0]))], previous(), True)[0]["codes"]
+    assert first == second
+    assert first[0]["expired"] is True
+    assert scraper.generateAutoshiftJSON(tables, previous(), False)[0]["codes"] == []
+    assert tables == snapshot
+
+
+@pytest.mark.parametrize("field,value", [("reward", "Corrected Skin"), ("expires", "2020-01-01"), ("expired", True), ("platform", "xbox"), ("link", "https://example.invalid/correct-source")])
+def test_main_publishes_semantic_corrections_without_new_codes(monkeypatch, tmp_path, field, value):
+    old = dict(row(), game="Borderlands 4", platform="universal", type="shift", archived="2019-01-01", link="https://example.invalid/primary")
+    baseline = previous(old)
+    primary = [table([row()], platform_authoritative=True)]
+    if field == "platform":
+        primary[0]["platform"] = value
+    elif field == "link":
+        primary[0]["sourceURL"] = value
+    else:
+        primary[0]["codes"][0][field] = value
+    # Prepare the normal main harness, then exercise a wholly fake publisher.
+    isolated_main(monkeypatch, tmp_path, baseline, primary)
+    output = tmp_path / "data/shiftcodes.json"
+    output.write_text(json.dumps(baseline))
+    github, remote = fake_publisher(monkeypatch, baseline)
+    scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
+    remote.update_file.assert_called_once()
+    payload = json.loads(remote.update_file.call_args.args[2])
+    assert payload[0]["meta"]["newcodecount"] == 0
+    assert all(c[field] == value for c in payload[0]["codes"])
+
+
+def test_main_does_not_publish_timestamp_order_or_canonical_duplicate_only_changes(monkeypatch, tmp_path):
+    primary = [table([row(), row(B)])]
+    baseline = isolated_main(monkeypatch, tmp_path, previous(), primary)
+    baseline[0]["codes"].reverse()
+    baseline[0]["codes"].append(dict(baseline[0]["codes"][0], code=" " + B.lower() + " "))
+    baseline[0]["meta"]["generated"] = {"human": "old heartbeat"}
+    output = tmp_path / "data/shiftcodes.json"
+    output.write_text(json.dumps(baseline))
+    github, remote = fake_publisher(monkeypatch, baseline)
+    scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
+    remote.get_contents.assert_called_once_with("shiftcodes.json", ref="main")
+    remote.update_file.assert_not_called()
+    # A real correction MUST still publish, even on the next zero-new-code run.
+    primary[0]["codes"][0]["reward"] = "Corrected reward"
+    scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
+    github.return_value.get_repo.return_value.update_file.assert_called_once()
+
+
+@pytest.mark.parametrize("content", [None, "", "not json", "[]", '[null]', '{"codes":[]}'])
+def test_local_baseline_bootstrap_uses_configured_path_with_warning(monkeypatch, tmp_path, caplog, content):
+    output = tmp_path / "custom/history.json"
+    if content is not None:
+        output.parent.mkdir()
+        output.write_text(content)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(scraper, "DIRNAME", str(tmp_path))
+    monkeypatch.setattr(scraper, "SHIFTCODESJSONPATH", str(output))
+    monkeypatch.setattr(scraper, "webpages", [scraper.webpages[0]])
+    monkeypatch.setattr(scraper, "scrape_codes", lambda page: [table([row()])])
+    for name in ["scrape_polygon_bl4_codes", "scrape_ign_bl4_codes", "scrape_xsmash_codes"]:
+        monkeypatch.setattr(scraper, name, lambda existing: [])
+    scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+    assert json.loads(output.read_text())[0]["codes"][0]["code"] == A
+    assert "baseline" in caplog.text.lower()
+    assert not (tmp_path / "data/shiftcodes.json").exists()
+
+
+@pytest.mark.parametrize("content", [None, "not json", "[]", '[{"codes":null}]'])
+def test_publish_requires_valid_remote_history_even_if_local_history_is_invalid(monkeypatch, tmp_path, content):
+    (tmp_path / "data").mkdir()
+    output = tmp_path / "data/shiftcodes.json"
+    if content is not None:
+        output.write_text(content)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(scraper, "DIRNAME", str(tmp_path))
+    fetch = Mock(return_value=[])
+    monkeypatch.setattr(scraper, "scrape_codes", fetch)
+    for name in ["scrape_polygon_bl4_codes", "scrape_ign_bl4_codes", "scrape_xsmash_codes"]:
+        monkeypatch.setattr(scraper, name, lambda existing: [])
+    github = Mock()
+    remote = github.return_value.get_repo.return_value
+    remote.get_contents.return_value = SimpleNamespace(
+        decoded_content=content.encode() if content is not None else None,
+        path="shiftcodes.json", sha="inert")
+    monkeypatch.setattr(scraper, "Github", github)
+    with pytest.raises((ValueError, RuntimeError), match="baseline"):
+        scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
+    fetch.assert_not_called()
+    remote.get_contents.assert_called_once_with("shiftcodes.json", ref="main")
+    remote.update_file.assert_not_called()
+    assert output.read_text() == content if content is not None else not output.exists()
+
+
+@pytest.mark.parametrize("download", ["failure", "malformed", "empty-array"])
+def test_workflow_baseline_failure_is_fail_closed(tmp_path, download):
+    import os
+    import re
+    import subprocess
+    workflow = (Path(__file__).parents[1] / ".github/workflows/scrape.yml").read_text()
+    block = workflow.split("      - name: Ensure data/shiftcodes.json is present for scraper\n", 1)[1].split("      - name:", 1)[0]
+    run = block.split("        run: |\n", 1)[1]
+    script = "\n".join(line[10:] for line in run.splitlines())
+    script = re.sub(r"\$\{\{.*?\}\}", "unused", script)
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    stub = bindir / "curl"
+    payload = "not json" if download == "malformed" else "[]"
+    stub.write_text("#!/bin/sh\n" + ("exit 22\n" if download == "failure" else f"printf '%s' '{payload}' > data/shiftcodes.json\n"))
+    stub.chmod(0o755)
+    result = subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path,
+                            env=dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ["PATH"]), capture_output=True, text=True)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert '40 * * * *' in workflow
+
+
+@pytest.mark.parametrize("parser", ["scrape_ign_bl4_codes", "scrape_xsmash_codes"])
+def test_secondary_inpage_duplicates_merge_stronger_metadata(monkeypatch, parser):
+    if parser == "scrape_ign_bl4_codes":
+        html = f"""<h2>Active Borderlands 4 SHiFT codes</h2><table><tr><th>SHiFT Code</th><th>Reward</th></tr>
+        <tr><td>{A}</td><td>Unknown</td></tr></table><h2>Expired SHiFT codes</h2>
+        <table><tr><th>SHiFT Code</th><th>Reward</th><th>Expires</th></tr>
+        <tr><td>{A}</td><td>Skin</td><td>2020-01-01T00:00:00+00:00</td></tr></table>"""
+    else:
+        html = f"""<script>const GOLD_KEYS_DATA = [{{code:'{A}',title:'Unknown'}}];
+        const SKINS_DATA = [{{code:'{A}',title:'Skin',expires:createDate(2020,1,1)}}];</script>"""
+    response(monkeypatch, html)
+    rows = getattr(scraper, parser)(set())
+    assert len(rows) == 1
+    assert (rows[0]["reward"], rows[0]["expires"], rows[0]["expired"]) == ("Skin", "2020-01-01T00:00:00+00:00", True)
+
+
+def test_permanent_expiry_metadata_is_not_lost_to_unknown():
+    tables = [[table([row()]), table([dict(row(), expires="Never")])]]
+    prior = dict(row(), game="Borderlands 4", platform="universal", expires="Never")
+    result = scraper.generateAutoshiftJSON(tables, previous(prior), True)
+    assert result[0]["codes"][0]["expires"] == "Never"
+
+
+def test_carried_duplicate_history_preserves_strong_expiration():
+    weak = dict(row(), game="Borderlands 4", platform="universal", archived="2025-01-01")
+    strong = dict(weak, expired=True, expires="2020-01-01", archived="2019-01-01")
+    result = previous()
+    scraper.carry_forward_previous_codes(result, previous(weak, strong), True)
+    assert len(result[0]["codes"]) == 1
+    assert result[0]["codes"][0]["expired"] is True
+    assert result[0]["codes"][0]["expires"] == "2020-01-01"
+    assert result[0]["codes"][0]["archived"] == "2019-01-01"
+
+
+def test_xsmash_logs_candidates_not_newly_published_codes(monkeypatch, caplog):
+    response(monkeypatch, f"<script>const GOLD_KEYS_DATA = [{{code:'{A}',title:'Skin'}}];</script>")
+    scraper.scrape_xsmash_codes(set())
+    assert "relative to other sources" in caplog.text
+    assert "not newly published" in caplog.text
+
+
+def test_failed_publish_keeps_baseline_for_retry(monkeypatch, tmp_path):
+    primary = [table([row()])]
+    baseline = isolated_main(monkeypatch, tmp_path, previous(), primary)
+    output = tmp_path / "data/shiftcodes.json"
+    original = output.read_text()
+    primary[0]["codes"][0]["reward"] = "Corrected Skin"
+    github, remote = fake_publisher(monkeypatch, baseline)
+    remote.update_file.side_effect = RuntimeError("offline publication failure")
+    with pytest.raises(RuntimeError, match="offline publication failure"):
+        scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
+    assert output.read_text() == original
+    remote.update_file.side_effect = None
+    scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
+    assert remote.update_file.call_count == 2
+    assert json.loads(output.read_text())[0]["codes"][0]["reward"] == "Corrected Skin"
+
+
+def test_unavailable_publisher_does_not_consume_correction(monkeypatch, tmp_path):
+    primary = [table([row()])]
+    isolated_main(monkeypatch, tmp_path, previous(), primary)
+    output = tmp_path / "data/shiftcodes.json"
+    original = output.read_text()
+    primary[0]["codes"][0]["reward"] = "Corrected Skin"
+    monkeypatch.setattr(scraper, "Github", None)
+    fetches = []
+    for name in ["scrape_codes", "scrape_polygon_bl4_codes", "scrape_ign_bl4_codes", "scrape_xsmash_codes"]:
+        fetch = Mock(return_value=[])
+        fetches.append(fetch)
+        monkeypatch.setattr(scraper, name, fetch)
+    scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
+    for fetch in fetches:
+        fetch.assert_not_called()
+    assert output.read_text() == original
+
+
+def test_secondary_universal_mapping_replaces_stale_platform_when_primary_missing(monkeypatch, tmp_path):
+    old = dict(row(), game="Borderlands 4", platform="xbox", type="shift", archived="2019-01-01", link="old")
+    result = isolated_main(monkeypatch, tmp_path, previous(old), [], {"scrape_ign_bl4_codes": lambda existing: [row()]})
+    assert [e["platform"] for e in result[0]["codes"]] == ["universal"]
+    assert result[0]["codes"][0]["archived"] == old["archived"]
+
+
+def test_other_game_header_is_rejected_inside_supported_article(monkeypatch):
+    response(monkeypatch, f"""<article><h1>Borderlands 2</h1><h2>Special Event Codes</h2>
+    <table><tr><th>Borderlands 3 SHiFT Code</th><th>Reward</th></tr><tr><td>{A}</td><td>Skin</td></tr></table>
+    <h2>Borderlands 99 SHiFT Codes</h2><table><tr><th>SHiFT Code</th><th>Reward</th></tr>
+    <tr><td>{B}</td><td>Other game</td></tr></table></article>""")
+    assert scraper.scrape_codes(dict(game="Borderlands 2", sourceURL="https://example.invalid")) == []
+
+
+def test_carried_code_shaped_expiry_is_unknown_not_preserved_corruption():
+    old = dict(row(), game="Borderlands 4", platform="universal", expires=A, expired=True)
+    output = previous()
+    scraper.carry_forward_previous_codes(output, previous(old), True)
+    assert output[0]["codes"][0]["expires"] == "Unknown"
+    assert output[0]["codes"][0]["expired"] is True
+
+
+def test_cached_excerpt_main_reconciliation_against_published_history(monkeypatch, tmp_path):
+    fixtures = Path(__file__).parent / "fixtures"
+    baseline = json.loads((fixtures / "published-v2-excerpt.json").read_text())
+    layout_names = ["borderlands-4-layout.html", "borderlands-game-of-the-year-edition-layout.html",
+                    "borderlands-2-layout.html", "borderlands-3-layout.html",
+                    "borderlands-the-pre-sequel-layout.html", "tiny-tina-s-wonderlands-layout.html"]
+    pages = {page["sourceURL"]: (fixtures / name).read_text() for page, name in zip(scraper.webpages, layout_names)}
+    pages["https://www.polygon.com/borderlands-4-active-shift-codes-redeem/"] = "<article>No candidates</article>"
+    pages["https://www.ign.com/wikis/borderlands-4/Borderlands_4_SHiFT_Codes"] = (fixtures / "ign-sections.html").read_text()
+    pages["https://xsmashx88x.github.io/bl4shiftcodes/"] = """<script>const GOLD_KEYS_DATA = [{
+       code:'CS5BT-STF9R-B9KSW-ZBJ33-BZHZF',title:'1 Gold Key',expires:createDate(2026,10,30,7,25,0,1)}];</script>"""
+    seen = []
+    def fetch(url):
+        seen.append(url)
+        return SimpleNamespace(content=pages[url].encode(), text=pages[url], status_code=200)
+    monkeypatch.setattr(scraper, "fetch_source_page", fetch)
+    monkeypatch.setattr(scraper.requests, "get", Mock(side_effect=AssertionError("network forbidden")))
+    monkeypatch.setattr(scraper, "Github", Mock(side_effect=AssertionError("publication forbidden")))
+    monkeypatch.setattr(scraper, "DIRNAME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+    output = tmp_path / "data/shiftcodes.json"
+    output.write_text(json.dumps(baseline))
+    scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+    result = json.loads(output.read_text())
+    rows = result[0]["codes"]
+    bypair = {}
+    for e in rows:
+        bypair.setdefault((e["game"], e["code"]), []).append(e)
+    pc_pair = ("Borderlands 2", "WBK3T-BKW6T-TXTRK-JTTBT-C6BS5")
+    assert {e["platform"] for e in bypair[pc_pair]} == {"steam", "epic"}
+    old = next(e for e in baseline[0]["codes"] if (e["game"], e["code"]) == pc_pair)
+    assert all(e["archived"] == old["archived"] for e in bypair[pc_pair])
+    generic_pair = ("Borderlands The Pre-Sequel", "SXFBT-39953-J33TT-3T333-KSHW6")
+    assert {e["platform"] for e in bypair[generic_pair]} == {"universal"}
+    expired = bypair[("Borderlands 4", "JZF3T-T36HB-KX3BK-33J33-HTS3Z")][0]
+    assert expired["expired"] is True and "ign.com" in expired["link"]
+    assert bypair[("Borderlands 4", "3SX3J-3XZ55-CR33C-JBBJT-XH395")][0]["reward"] == '"Mint Chipset" Vault Hunter Skin'
+    assert bypair[("Borderlands 4", "CS5BT-STF9R-B9KSW-ZBJ33-BZHZF")][0]["expires"] == "2026-10-30T06:25:00+00:00"
+    oldpairs = {(e["game"], e["code"].strip().upper()) for e in baseline[0]["codes"]}
+    assert oldpairs <= bypair.keys()
+    assert len(rows) == len({(e["game"], e["code"], e["platform"]) for e in rows})
+    assert all(re.fullmatch(r"[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}", e["code"]) for e in rows)
+    assert result[0]["meta"]["version"] == "2"
+    assert len(seen) == len(set(seen)) == 9
+
+
+def test_direct_cells_strikes_no_tbody(monkeypatch):
+    response(monkeypatch, f"""<figure><table>
+      <tr><th>SHiFT Code</th><th>Reward</th><th>Expire Date</th></tr>
+      <tr><td><s>{A}</s></td><td><s>5 Golden Keys</s></td><td>Dec 15, 2026</td></tr>
+    </table></figure>""")
+    tables = scraper.scrape_codes(scraper.webpages[0])
+    assert tables[0]["codes"] == [dict(code=A, reward="5 Golden Keys", expires="Dec 15, 2026", expired=True)]
