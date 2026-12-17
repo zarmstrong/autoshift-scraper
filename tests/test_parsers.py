@@ -62,7 +62,7 @@ def test_scrape_polygon_bl4_codes_valid(monkeypatch):
         def raise_for_status(self):
             pass
 
-    def dummy_get(url, timeout=15, headers=None):
+    def dummy_get(url, timeout=15, headers=None, **kwargs):
         return DummyResp(html)
 
     import autoshift_scraper
@@ -91,7 +91,7 @@ def test_scrape_polygon_bl4_codes_duplicates(monkeypatch):
         def raise_for_status(self):
             pass
 
-    def dummy_get(url, timeout=15, headers=None):
+    def dummy_get(url, timeout=15, headers=None, **kwargs):
         return DummyResp(html)
 
     import autoshift_scraper
@@ -113,7 +113,7 @@ def test_scrape_polygon_bl4_codes_missing_h2(monkeypatch):
         def raise_for_status(self):
             pass
 
-    def dummy_get(url, timeout=15, headers=None):
+    def dummy_get(url, timeout=15, headers=None, **kwargs):
         return DummyResp(html)
 
     import autoshift_scraper
@@ -133,7 +133,7 @@ def test_scrape_polygon_bl4_codes_missing_ul(monkeypatch):
         def raise_for_status(self):
             pass
 
-    def dummy_get(url, timeout=15, headers=None):
+    def dummy_get(url, timeout=15, headers=None, **kwargs):
         return DummyResp(html)
 
     import autoshift_scraper
@@ -177,11 +177,12 @@ def test_scrape_xsmash_codes_reads_gold_and_skins(monkeypatch):
         class DummyResp:
                 def __init__(self, text):
                         self.text = text
+                        self.content = text.encode("utf-8")
 
                 def raise_for_status(self):
                         pass
 
-        def dummy_get(url, timeout=15, headers=None):
+        def dummy_get(url, timeout=15, headers=None, **kwargs):
                 return DummyResp(html)
 
         import autoshift_scraper
@@ -205,7 +206,7 @@ def _ign_dummy(monkeypatch, html, status_code=200):
         def raise_for_status(self):
             pass
 
-    def dummy_get(url, timeout=15, headers=None):
+    def dummy_get(url, timeout=15, headers=None, **kwargs):
         return DummyResp(html)
 
     import autoshift_scraper
@@ -374,3 +375,100 @@ def test_main_keeps_codes_when_a_source_returns_nothing(monkeypatch, tmp_path):
     assert set(by_code) == {seen_code, ign_only_code}
     assert by_code[ign_only_code]["archived"] == "2026-01-01 00:00:00+00:00"
     assert out[0]["meta"]["newcodecount"] == 0
+
+
+# Source-fetch regressions use only fixture responses; never contact source sites.
+FETCH_CODE = "AAAAA-BBBBB-CCCCC-DDDDD-EEEEE"
+FETCH_HTML = f"""
+<figure><table><thead><tr><th>SHiFT Code</th><th>Reward</th></tr></thead>
+<tbody><tr><td>{FETCH_CODE}</td><td>1 Golden Key</td></tr></tbody></table></figure>
+<h2 id="all-borderlands-4-shift-codes">All Borderlands 4 SHiFT codes</h2>
+<ul><li>{FETCH_CODE} (1 Golden Key)</li></ul>
+<script>const GOLD_KEYS_DATA = [{{code: '{FETCH_CODE}', title: '1 Golden Key'}}];</script>
+"""
+SOURCE_SCRAPERS = [
+    "scrape_codes", "scrape_polygon_bl4_codes", "scrape_ign_bl4_codes", "scrape_xsmash_codes"
+]
+
+
+class FetchResponse:
+    content = FETCH_HTML.encode()
+    text = FETCH_HTML
+    status_code = 200
+
+    def raise_for_status(self):
+        pass
+
+    def close(self):
+        pass
+
+
+def call_source(scraper_name):
+    import autoshift_scraper as scraper
+
+    if scraper_name == "scrape_codes":
+        return scraper.scrape_codes(scraper.webpages[0])[0]["codes"]
+    return getattr(scraper, scraper_name)(set())
+
+
+@pytest.mark.parametrize("scraper_name", SOURCE_SCRAPERS)
+def test_source_success_has_explicit_connect_read_timeouts(monkeypatch, scraper_name):
+    import autoshift_scraper as scraper
+
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append((url, kwargs))
+        return FetchResponse()
+
+    monkeypatch.setattr(scraper.requests, "get", get)
+    codes = call_source(scraper_name)
+    assert codes[0]["code"] == FETCH_CODE
+    assert len(calls) == 1
+    assert calls[0][1]["timeout"] == (5, 15)
+    assert calls[0][1]["headers"] == {"User-Agent": "autoshift-scraper/1.0"}
+
+
+@pytest.mark.parametrize("scraper_name", SOURCE_SCRAPERS)
+@pytest.mark.parametrize("error_name", ["ConnectionError", "ConnectTimeout", "ReadTimeout"])
+def test_source_recovers_from_transient_failure(monkeypatch, scraper_name, error_name):
+    import time
+    import autoshift_scraper as scraper
+
+    calls = []
+    delays = []
+
+    def get(url, **kwargs):
+        calls.append((url, kwargs))
+        if len(calls) < 3:
+            raise getattr(scraper.requests.exceptions, error_name)("offline failure")
+        return FetchResponse()
+
+    monkeypatch.setattr(scraper.requests, "get", get)
+    monkeypatch.setattr(time, "sleep", delays.append)
+    codes = call_source(scraper_name)
+    assert codes[0]["code"] == FETCH_CODE
+    assert len(calls) == 3
+    assert delays == [1, 2]
+    assert all(kwargs["timeout"] == (5, 15) for _, kwargs in calls)
+
+
+@pytest.mark.parametrize("scraper_name", SOURCE_SCRAPERS)
+@pytest.mark.parametrize("error_name", ["ConnectionError", "ConnectTimeout", "ReadTimeout"])
+def test_source_stops_after_three_failed_attempts(monkeypatch, scraper_name, error_name):
+    import time
+    import autoshift_scraper as scraper
+
+    calls = []
+    delays = []
+
+    def get(url, **kwargs):
+        calls.append(url)
+        raise getattr(scraper.requests.exceptions, error_name)("offline failure")
+
+    monkeypatch.setattr(scraper.requests, "get", get)
+    monkeypatch.setattr(time, "sleep", delays.append)
+    with pytest.raises(getattr(scraper, "SourceFetchError", scraper.requests.RequestException)):
+        call_source(scraper_name)
+    assert len(calls) == 3
+    assert delays == [1, 2]
