@@ -48,9 +48,11 @@ timeouts and `User-Agent: autoshift-scraper/1.0`. A connection error or timeout
 gets **at most 3 total attempts**, including interrupted response bodies that
 Requests reports as `ChunkedEncodingError`, waiting **1 second then 2 seconds** between
 attempts (3 seconds total backoff). There is no additional retry adapter.
-TLS errors, HTTP errors (including 429 and 5xx), invalid URLs and redirect-limit
-errors fail immediately; they are not retried. Parsing never triggers a fetch
-retry. These are Requests inactivity timeouts, not a total wall-clock deadline;
+TLS and proxy errors, HTTP errors (including 429 and 5xx), invalid URLs and redirect-limit
+errors fail immediately; they are not retried. HTTP status is checked before
+reading the response body, so a rejected request's broken body cannot cause a
+retry. Parsing never triggers a fetch retry. These are Requests inactivity
+timeouts, not a total wall-clock deadline;
 DNS resolution and a server that keeps sending data can take longer.
 
 An unrecovered fetch from **any** source raises `SourceFetchError`, stops the

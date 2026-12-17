@@ -179,8 +179,12 @@ def fetch_source_page(url):
                 url,
                 timeout=SOURCE_FETCH_TIMEOUT,
                 headers={"User-Agent": "autoshift-scraper/1.0"},
+                stream=True,
             )
+            # Reject HTTP errors before reading a potentially broken or stalled body.
             response.raise_for_status()
+            # Consume successful bodies inside this same retry budget.
+            _ = response.content
             return response
         except requests.RequestException as error:
             reason = type(error).__name__
@@ -190,7 +194,9 @@ def fetch_source_page(url):
             retryable = isinstance(error, (
                 requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError
             ))
-            retryable = retryable and not isinstance(error, requests.exceptions.SSLError)
+            retryable = retryable and not isinstance(error, (
+                requests.exceptions.SSLError, requests.exceptions.ProxyError
+            ))
             message = (
                 f"Source fetch {display_url}: attempt {attempt}/{SOURCE_FETCH_ATTEMPTS} "
                 f"failed ({reason})"

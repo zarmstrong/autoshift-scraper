@@ -62,7 +62,7 @@ def test_scrape_polygon_bl4_codes_valid(monkeypatch):
         def raise_for_status(self):
             pass
 
-    def dummy_get(url, timeout=15, headers=None):
+    def dummy_get(url, timeout=15, headers=None, **kwargs):
         return DummyResp(html)
 
     import autoshift_scraper
@@ -91,7 +91,7 @@ def test_scrape_polygon_bl4_codes_duplicates(monkeypatch):
         def raise_for_status(self):
             pass
 
-    def dummy_get(url, timeout=15, headers=None):
+    def dummy_get(url, timeout=15, headers=None, **kwargs):
         return DummyResp(html)
 
     import autoshift_scraper
@@ -113,7 +113,7 @@ def test_scrape_polygon_bl4_codes_missing_h2(monkeypatch):
         def raise_for_status(self):
             pass
 
-    def dummy_get(url, timeout=15, headers=None):
+    def dummy_get(url, timeout=15, headers=None, **kwargs):
         return DummyResp(html)
 
     import autoshift_scraper
@@ -133,7 +133,7 @@ def test_scrape_polygon_bl4_codes_missing_ul(monkeypatch):
         def raise_for_status(self):
             pass
 
-    def dummy_get(url, timeout=15, headers=None):
+    def dummy_get(url, timeout=15, headers=None, **kwargs):
         return DummyResp(html)
 
     import autoshift_scraper
@@ -177,11 +177,12 @@ def test_scrape_xsmash_codes_reads_gold_and_skins(monkeypatch):
         class DummyResp:
                 def __init__(self, text):
                         self.text = text
+                        self.content = text.encode("utf-8")
 
                 def raise_for_status(self):
                         pass
 
-        def dummy_get(url, timeout=15, headers=None):
+        def dummy_get(url, timeout=15, headers=None, **kwargs):
                 return DummyResp(html)
 
         import autoshift_scraper
@@ -205,7 +206,7 @@ def _ign_dummy(monkeypatch, html, status_code=200):
         def raise_for_status(self):
             pass
 
-    def dummy_get(url, timeout=15, headers=None):
+    def dummy_get(url, timeout=15, headers=None, **kwargs):
         return DummyResp(html)
 
     import autoshift_scraper
