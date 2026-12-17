@@ -163,7 +163,7 @@ class SourceFetchError(RuntimeError):
 def fetch_source_page(url):
     """One retry layer: three attempts, with at most 1s then 2s backoff.
 
-    Only connection errors and timeouts are retried, not TLS or HTTP errors.
+    Only explicit transport failures are retried, not proxy/TLS/HTTP errors.
     Timeouts bound connect/read inactivity, not total elapsed request time.
     """
     source = urlsplit(url)
@@ -186,7 +186,9 @@ def fetch_source_page(url):
             # Consume successful bodies inside this same retry budget.
             _ = response.content
             return response
-        except requests.RequestException as error:
+        except Exception as error:
+            # This boundary covers only fetching, never parsing. Unexpected library
+            # errors are fatal and sanitized, not retried or treated as empty pages.
             reason = type(error).__name__
             if response is not None:
                 reason += f" (HTTP {response.status_code})"
@@ -639,10 +641,9 @@ def setup_argparser():
 
 def scrape_polygon_bl4_codes(existing_codes_set):
     url = "https://www.polygon.com/borderlands-4-active-shift-codes-redeem/"
+    _L.info("Requesting Polygon BL4 codes: " + url)
+    r = fetch_source_page(url)
     try:
-        _L.info("Requesting Polygon BL4 codes: " + url)
-        # add a simple user-agent to reduce chance of being blocked
-        r = fetch_source_page(url)
         soup = BeautifulSoup(r.content, "html.parser")
 
         # 1) Try the exact id-based approach first (legacy)
@@ -741,8 +742,6 @@ def scrape_polygon_bl4_codes(existing_codes_set):
             duplicates_inpage,
         )
         return codes
-    except SourceFetchError:
-        raise
     except Exception as e:
         _L.error(f"Polygon BL4: Error scraping codes: {e}")
         return []
@@ -760,8 +759,8 @@ def scrape_ign_bl4_codes(existing_codes_set):
     url = "https://www.ign.com/wikis/borderlands-4/Borderlands_4_SHiFT_Codes"
     # always log intent to request before doing the network call so the entry appears in logs
     _L.info("Requesting IGN BL4 codes: " + url)
+    r = fetch_source_page(url)
     try:
-        r = fetch_source_page(url)
         soup = BeautifulSoup(r.content, "html.parser")
 
         code_re = re.compile(r"([A-Za-z0-9]{5}(?:-[A-Za-z0-9]{5}){4})")
@@ -843,8 +842,6 @@ def scrape_ign_bl4_codes(existing_codes_set):
                 len(r.content or b""),
             )
         return codes
-    except SourceFetchError:
-        raise
     except Exception as e:
         _L.error(f"IGN BL4: Error scraping codes: {e}")
         return []
@@ -857,9 +854,9 @@ def scrape_xsmash_codes(existing_codes_set):
     {code, reward, expires, expired}.
     """
     url = "https://xsmashx88x.github.io/bl4shiftcodes/"
+    _L.info("Requesting xsmashx88x Shift-Codes page: " + url)
+    r = fetch_source_page(url)
     try:
-        _L.info("Requesting xsmashx88x Shift-Codes page: " + url)
-        r = fetch_source_page(url)
         text = r.text
 
         array_names = ("GOLD_KEYS_DATA", "SKINS_DATA")
@@ -985,8 +982,6 @@ def scrape_xsmash_codes(existing_codes_set):
             duplicates_inpage,
         )
         return candidates
-    except SourceFetchError:
-        raise
     except Exception as e:
         _L.error(f"xsmash parser: Error scraping codes: {e}")
         return []

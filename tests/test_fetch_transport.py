@@ -73,3 +73,55 @@ def test_wrapped_proxy_tls_failure_is_not_retried(monkeypatch):
     assert pool.urlopen.call_count == 1
     sleep.assert_not_called()
     assert "private certificate details" not in str(exc.value)
+
+
+@pytest.mark.parametrize("location", ["https://[broken/", "/caf\xe9"])
+@pytest.mark.parametrize("name", [
+    "scrape_codes", "scrape_polygon_bl4_codes", "scrape_ign_bl4_codes", "scrape_xsmash_codes"
+])
+def test_malformed_redirect_is_fatal_not_a_parser_fallback(monkeypatch, location, name):
+    calls = []
+    sleep = Mock()
+
+    def send(adapter, request, **kwargs):
+        calls.append(request.url)
+        response = scraper.requests.Response()
+        response.status_code = 302
+        response.headers["Location"] = location
+        response.url = request.url
+        response.request = request
+        response._content = b""
+        response._content_consumed = True
+        return response
+
+    # Preserve Requests Session.resolve_redirects and URL/header decoding.
+    monkeypatch.setattr(HTTPAdapter, "send", send)
+    monkeypatch.setattr(scraper.time, "sleep", sleep)
+    with pytest.raises(scraper.SourceFetchError) as exc:
+        if name == "scrape_codes":
+            scraper.scrape_codes(scraper.webpages[0])
+        else:
+            getattr(scraper, name)(set())
+    assert "attempt 1/3" in str(exc.value)
+    assert "not publishing" in str(exc.value)
+    assert len(calls) == 1
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("name", [
+    "scrape_codes", "scrape_polygon_bl4_codes", "scrape_ign_bl4_codes", "scrape_xsmash_codes"
+])
+def test_unexpected_fetch_error_is_fatal_and_never_retried(monkeypatch, name):
+    get = Mock(side_effect=RuntimeError("private fetch exception details"))
+    sleep = Mock()
+    monkeypatch.setattr(scraper.requests, "get", get)
+    monkeypatch.setattr(scraper.time, "sleep", sleep)
+    with pytest.raises(scraper.SourceFetchError) as exc:
+        if name == "scrape_codes":
+            scraper.scrape_codes(scraper.webpages[0])
+        else:
+            getattr(scraper, name)(set())
+    assert "RuntimeError" in str(exc.value)
+    assert "private fetch exception details" not in str(exc.value)
+    assert get.call_count == 1
+    sleep.assert_not_called()

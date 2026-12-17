@@ -59,7 +59,9 @@ An unrecovered fetch from **any** source raises `SourceFetchError`, stops the
 run unsuccessfully and prevents publishing partial scrape results. This includes
 the supplementary BL4 sources, which previously swallowed request failures.
 Their existing best-effort parser-error/empty-page behavior is unchanged, as are
-the output schema and carry-forward logic. Migrations are prepared in memory and
+the output schema and carry-forward logic. Fetching runs outside parser fallback;
+unexpected fetch-library exceptions are sanitized fatal errors, never retried.
+Migrations are prepared in memory and
 saved with the final successful scrape, so an aborted run leaves legacy files
 unchanged and the next run can still publish a migration-only update.
 With `--schedule`, a failed initial scrape exits before starting the scheduler
