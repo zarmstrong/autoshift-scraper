@@ -641,18 +641,68 @@ def list_item_own_content(item):
     return content
 
 
+def bl4_code_list_heading(text):
+    """Positive code-list labels, not instructions merely mentioning SHiFT codes."""
+    text = re.sub(r"\b(?:borderlands\s*4|bl4)\b", "", text, flags=re.I)
+    text = " ".join(text.split())
+    return re.fullmatch(
+        r"(?:(?:all|active|expired|not|never|no longer|other|current|new|bonus|cosmetic|cosmetics|"
+        r"permanent|shift|pc|xbox|playstation|20\d{2})\s+)*codes(?:\s+and\s+rewards)?", text, re.I) is not None
+
+
+def bl4_code_section_headings(node, root, context):
+    """Bound code-list context without importing sidebar or broad-title sections."""
+    headings = []
+    listed = False
+    level = 7
+    for heading in node.find_all_previous(re.compile(r"^h[1-6]$")):
+        article = heading.find_parent("article")
+        if (context not in heading.parents or heading.find_parent(["nav", "aside", "footer"])
+                or (article is not None and root in article.parents)):
+            continue
+        current = int(heading.name[1])
+        if current >= level:
+            continue
+        text = heading.get_text(" ", strip=True)
+        if current == 1:
+            return headings + [text] if listed else None
+        if root not in heading.parents:
+            continue
+        if current == 2:
+            if not bl4_code_list_heading(text):
+                return None
+            listed = True
+        elif not bl4_code_list_heading(text) and not re.fullmatch(
+                r"(?:20\d{2}|bonus|cosmetics?)(?:\s+(?:20\d{2}|bonus|cosmetics?))*", text, re.I):
+            return None
+        headings.append(text)
+        level = current
+    return headings if listed else None
+
+
 def scrape_polygon_bl4_codes(existing_codes_set):
     url = "https://www.polygon.com/borderlands-4-active-shift-codes-redeem/"
     _L.info("Requesting Polygon BL4 codes: %s", url)
     r = fetch_source_page(url)
     try:
         soup = BeautifulSoup(r.content, "html.parser")
+        root = None
+        for heading in soup.select("main article.w-article #article-body h2#all-borderlands-4-shift-codes"):
+            body = heading.find_parent(id="article-body")
+            if heading.find_parent("article") is body.find_parent("article"):
+                root = body
+                break
+        context = root.find_parent("article") if root is not None else None
         code_re = re.compile(r"(?<![A-Za-z0-9-])[A-Za-z0-9]{5}(?:-[A-Za-z0-9]{5}){4}(?![A-Za-z0-9-])")
         codes = []
-        for li in soup.find_all("li"):
-            if li.find_parent(["nav", "aside", "footer"]):
+        for li in root.find_all("li") if root is not None else []:
+            article = li.find_parent("article")
+            if (li.find_parent(["nav", "aside", "footer"])
+                    or (article is not None and root in article.parents)):
                 continue
-            headings = section_headings(li)
+            headings = bl4_code_section_headings(li, root, context)
+            if headings is None:
+                continue
             # No broad retry scan just because an active list was all duplicates.
             if section_is_expired(headings):
                 continue
@@ -660,6 +710,8 @@ def scrape_polygon_bl4_codes(existing_codes_set):
                 continue
             content = list_item_own_content(li)
             text = content.get_text(" ", strip=True)
+            if (games := mentioned_games(text)) and "Borderlands 4" not in games:
+                continue
             rm = re.search(r"\(([^)]+)\)", text)
             for match in code_re.findall(text):
                 code = match.upper()
@@ -697,19 +749,30 @@ def scrape_ign_bl4_codes(existing_codes_set):
     r = fetch_source_page(url)
     try:
         soup = BeautifulSoup(r.content, "html.parser")
+        root = next((candidate for candidate in soup.select("main .wiki-guide-content .wiki-page .wiki-html")
+                     if any(bl4_code_list_heading(h.get_text(" ", strip=True))
+                            for h in candidate.find_all("h2"))), None)
+        context = root.find_parent(class_="wiki-guide-content") if root is not None else None
         code_re = re.compile(r"(?<![A-Za-z0-9-])[A-Za-z0-9]{5}(?:-[A-Za-z0-9]{5}){4}(?![A-Za-z0-9-])")
         codes = []
         seen = set()
-        nodes = soup.find_all(["tr", "li"])
+        nodes = root.find_all(["tr", "li"]) if root is not None else []
         for node in nodes:
-            if node.find_parent(["nav", "aside", "footer"]) or (node.name == "li" and node.find_parent("table")):
+            article = node.find_parent("article")
+            if (node.find_parent(["nav", "aside", "footer"])
+                    or (article is not None and root in article.parents)
+                    or (node.name == "li" and node.find_parent("table"))):
                 continue
             content = list_item_own_content(node) if node.name == "li" else node
             text = content.get_text(" ", strip=True)
+            if (games := mentioned_games(text)) and "Borderlands 4" not in games:
+                continue
             matches = code_re.findall(text)
             if not matches:
                 continue
-            headings = section_headings(node)
+            headings = bl4_code_section_headings(node, root, context)
+            if headings is None:
+                continue
             if any((games := mentioned_games(h)) and "Borderlands 4" not in games for h in headings):
                 continue
             fields = {}
@@ -732,7 +795,7 @@ def scrape_ign_bl4_codes(existing_codes_set):
         codes = merge_candidate_rows(codes)
         _L.info("IGN BL4: %d candidate codes relative to other sources (not newly published codes)", len(codes))
         if not nodes:
-            _L.warning("IGN BL4: Page had no tables or lists to parse; IGN may have served a blocked or empty page (HTTP %s, %d bytes)",
+            _L.warning("IGN BL4: Page had no tables or lists in a supported code-section container; IGN may have served a blocked or empty page (HTTP %s, %d bytes)",
                        getattr(r, "status_code", "unknown"), len(r.content or b""))
         return codes
     except Exception as e:

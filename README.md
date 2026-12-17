@@ -104,6 +104,14 @@ publication credentials are needed.
   seventh `createDate` argument is subtracted as an hours offset, matching its helper.
   Polygon and IGN list items use only their own text and strikes, excluding nested
   items; nested child codes are parsed separately with their own reward/status.
+  Discovery is positively bounded: Polygon uses its anchored code section inside
+  the main article body; IGN uses code-list sections in the guide's `.wiki-html`
+  content. Unrelated peer/nested headings close a section rather than inheriting
+  the article title. Comments, redemption examples, related cards, navigation and
+  sidebars are not code sources; explicit foreign-game headings/rows are rejected.
+  Supported nested code subsections remain eligible, including IGN's expired lists
+  and tables. Missing containers or all-excluded candidates never open a document-wide
+  fallback, and do not cause additional requests.
 - MentalMars explicit expiration-status columns are combined with strikes and
   section status, never overwritten by an unstruck row. MentalMars, IGN and Polygon
   use the nearest unambiguous Active/Expired/Not expired heading; mixed-status titles

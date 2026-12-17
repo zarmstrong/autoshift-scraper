@@ -45,6 +45,19 @@ def test_cleanse_codes_expiry_and_expired():
     assert cleansed[1]["expired"] is True
 
 
+def _polygon_page(html):
+    # Review round 5: keep parser assertions, add the real article/body boundary.
+    return ("<main><article class='w-article'><h1>All Shift codes for Borderlands 4</h1>"
+            "<section id='article-body'>" + html + "</section></article></main>")
+
+
+def _ign_page(html):
+    # Review round 5: old header-free excerpts need the real wiki/code-section context.
+    return ("<main><div class='wiki-guide-content'><h1>Borderlands 4 SHiFT Codes</h1>"
+            "<div class='wiki-page'><div class='wiki-html'>"
+            "<h2>All Active Borderlands 4 SHiFT Codes</h2>" + html + "</div></div></div></main>")
+
+
 def test_scrape_polygon_bl4_codes_valid(monkeypatch):
     html = """
     <h2 id="all-borderlands-4-shift-codes">All Borderlands 4 SHiFT codes</h2>
@@ -54,6 +67,7 @@ def test_scrape_polygon_bl4_codes_valid(monkeypatch):
       <li>invalid-format (Not a Key)</li>
     </ul>
     """
+    html = _polygon_page(html)
 
     class DummyResp:
         def __init__(self, text):
@@ -83,6 +97,7 @@ def test_scrape_polygon_bl4_codes_duplicates(monkeypatch):
       <li>J9XBB-KK9T3-CRTBW-BBT3T-KTBTW (1 Golden Key) — added Sept. 22</li>
     </ul>
     """
+    html = _polygon_page(html)
 
     class DummyResp:
         def __init__(self, text):
@@ -104,7 +119,7 @@ def test_scrape_polygon_bl4_codes_duplicates(monkeypatch):
 
 
 def test_scrape_polygon_bl4_codes_missing_h2(monkeypatch):
-    html = "<div>No codes here</div>"
+    html = _polygon_page("<div>No codes here</div>")
 
     class DummyResp:
         def __init__(self, text):
@@ -124,7 +139,7 @@ def test_scrape_polygon_bl4_codes_missing_h2(monkeypatch):
 
 
 def test_scrape_polygon_bl4_codes_missing_ul(monkeypatch):
-    html = '<h2 id="all-borderlands-4-shift-codes">All Borderlands 4 SHiFT codes</h2>'
+    html = _polygon_page('<h2 id="all-borderlands-4-shift-codes">All Borderlands 4 SHiFT codes</h2>')
 
     class DummyResp:
         def __init__(self, text):
@@ -227,7 +242,7 @@ def test_scrape_ign_bl4_codes_valid_no_warning(monkeypatch):
     </tbody></table>
     <ul><li>KKKKK-LLLLL-MMMMM-NNNNN-OOOOO (Skin)</li></ul>
     """
-    warnings = _ign_dummy(monkeypatch, html)
+    warnings = _ign_dummy(monkeypatch, _ign_page(html))
     codes = scrape_ign_bl4_codes(existing_codes_set=set())
 
     assert [c["code"] for c in codes] == [
@@ -380,10 +395,15 @@ def test_main_keeps_codes_when_a_source_returns_nothing(monkeypatch, tmp_path):
 # Source-fetch regressions use only fixture responses; never contact source sites.
 FETCH_CODE = "AAAAA-BBBBB-CCCCC-DDDDD-EEEEE"
 FETCH_HTML = f"""
+<main><article class='w-article'><h1>Borderlands 4 SHiFT Codes</h1><section id='article-body'>
 <figure><table><thead><tr><th>SHiFT Code</th><th>Reward</th></tr></thead>
 <tbody><tr><td>{FETCH_CODE}</td><td>1 Golden Key</td></tr></tbody></table></figure>
 <h2 id="all-borderlands-4-shift-codes">All Borderlands 4 SHiFT codes</h2>
 <ul><li>{FETCH_CODE} (1 Golden Key)</li></ul>
+<!-- Review round 5: shared fetch fixture exposes each source's real content root. -->
+<div class='wiki-guide-content'><div class='wiki-page'><div class='wiki-html'>
+<h2>All Active Borderlands 4 SHiFT Codes</h2><ul><li>{FETCH_CODE} (1 Golden Key)</li></ul>
+</div></div></div></section></article></main>
 <script>const GOLD_KEYS_DATA = [{{code: '{FETCH_CODE}', title: '1 Golden Key'}}];</script>
 """
 SOURCE_SCRAPERS = [

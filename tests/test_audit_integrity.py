@@ -16,7 +16,9 @@ B = "FFFFF-GGGGG-HHHHH-IIIII-JJJJJ"
 C = "KKKKK-LLLLL-MMMMM-NNNNN-OOOOO"
 
 
-def response(monkeypatch, html):
+def response(monkeypatch, html, *, source=None):
+    if source is not None:
+        html = supplement_fragment(source, html)
     monkeypatch.setattr(scraper, "fetch_source_page", lambda url: SimpleNamespace(
         content=html.encode(), text=html, status_code=200))
 
@@ -473,8 +475,123 @@ def test_mentalmars_section_expiration_applies_to_unstruck_unknown_rows(monkeypa
     assert len(active) == (0 if expected else 1)
 
 
+def supplement_page(parser, body, before="", after="", title="Borderlands 4 SHiFT Codes"):
+    """Review round 5: model real source containers, not document-wide fragments."""
+    if parser == "polygon":
+        content = ("<article class='w-article widget article layout-light-wide'>"
+                   "<header><h1>" + title + "</h1></header>"
+                   "<section id='article-body'><div class='content-block-regular'>" + body
+                   + "</div></section></article>")
+    else:
+        content = ("<div class='wiki-guide-content'><h1>" + title + "</h1>"
+                   "<div class='wiki-page'><div class='wiki-html'>" + body + "</div></div></div>")
+    return "<main>" + before + content + after + "</main>"
+
+
+def supplement_fragment(parser, html):
+    """Review round 5: upgrade old excerpts with real roots; keep every assertion."""
+    from bs4 import BeautifulSoup
+    fragment = BeautifulSoup(html, "html.parser")
+    for article in fragment.find_all("article"):
+        article.unwrap()
+    title = fragment.find("h1")
+    title_text = title.get_text(" ", strip=True) if title else "Borderlands 4 SHiFT Codes"
+    if title:
+        title.extract()
+    if parser == "polygon" and not fragment.find("h2", id="all-borderlands-4-shift-codes"):
+        heading = fragment.find("h2")
+        if heading:
+            heading["id"] = "all-borderlands-4-shift-codes"
+    return supplement_page(parser, str(fragment), title=title_text)
+
+
+def bounded_supplement(monkeypatch, parser, body, before="", after="", existing=None):
+    response(monkeypatch, supplement_page(parser, body, before, after))
+    return getattr(scraper, "scrape_" + parser + "_bl4_codes")(existing or set())
+
+
+@pytest.mark.parametrize("parser", ["polygon", "ign"])
+@pytest.mark.parametrize("peer", ["Comments", "How to redeem Borderlands 4 SHiFT Codes", "Related"])
+def test_supplement_code_sections_stop_at_unrelated_peer_headings(monkeypatch, parser, peer):
+    body = f"""<h2 id='all-borderlands-4-shift-codes'>All Active Borderlands 4 SHiFT Codes</h2>
+    <ul><li>{A} (Key)</li></ul><h2>{peer}</h2><ul><li>{B} (Example Key)</li></ul>"""
+    assert [entry["code"] for entry in bounded_supplement(monkeypatch, parser, body)] == [A]
+
+
+@pytest.mark.parametrize("parser", ["polygon", "ign"])
+def test_supplement_root_is_actual_article_or_wiki_not_first_related_container(monkeypatch, parser):
+    body = f"""<h2 id='all-borderlands-4-shift-codes'>All Active Borderlands 4 SHiFT Codes</h2>
+    <ul><li>{A} (Key)</li></ul>"""
+    before = f"""<article class='related-card'><div class='wiki-html'>
+    <h2 id='all-borderlands-4-shift-codes'>All Active Borderlands 4 SHiFT Codes</h2>
+    <ul><li>{B} (Related Card)</li></ul></div></article>"""
+    after = f"<h2>Comments</h2><ul><li>{C} (Outside Comment)</li></ul>"
+    assert [entry["code"] for entry in bounded_supplement(monkeypatch, parser, body, before, after)] == [A]
+
+
+@pytest.mark.parametrize("parser", ["polygon", "ign"])
+@pytest.mark.parametrize("region", ["nav", "aside", "article"])
+def test_supplement_sidebar_and_related_headings_do_not_contaminate_following_code_rows(monkeypatch, parser, region):
+    body = f"""<h2 id='all-borderlands-4-shift-codes'>All Active Borderlands 4 SHiFT Codes</h2>
+    <ul><li>{A} (Key)</li></ul><{region}>
+    <h2>Active Borderlands 3 SHiFT Codes</h2><ul><li>{B} (Sidebar Key)</li></ul></{region}>
+    <ul><li>{C} (Legitimate Skin)</li></ul>"""
+    assert {entry["code"] for entry in bounded_supplement(monkeypatch, parser, body)} == {A, C}
+
+
+@pytest.mark.parametrize("parser", ["polygon", "ign"])
+@pytest.mark.parametrize("heading", ["h1", "h3"])
+def test_supplement_unrelated_higher_or_nested_headings_close_code_scope(monkeypatch, parser, heading):
+    body = f"""<h2 id='all-borderlands-4-shift-codes'>All Active Borderlands 4 SHiFT Codes</h2>
+    <ul><li>{A} (Key)</li></ul><{heading}>Comments</{heading}><ul><li>{B} (Comment)</li></ul>"""
+    assert [entry["code"] for entry in bounded_supplement(monkeypatch, parser, body)] == [A]
+
+
+def test_ign_comments_table_is_not_a_code_table_section(monkeypatch):
+    body = f"""<h2>All Active Borderlands 4 SHiFT Codes</h2><ul><li>{A} (Key)</li></ul>
+    <h2>Comments</h2><table><tr><th>SHiFT Code</th><th>Reward</th></tr>
+    <tr><td>{B}</td><td>Comment Skin</td></tr></table>"""
+    assert [entry["code"] for entry in bounded_supplement(monkeypatch, "ign", body)] == [A]
+
+
+@pytest.mark.parametrize("parser", ["polygon", "ign"])
+def test_supplement_rejects_foreign_game_declared_in_own_row(monkeypatch, parser):
+    body = f"""<h2 id='all-borderlands-4-shift-codes'>All Active Borderlands 4 SHiFT Codes</h2>
+    <ul><li>{A} (Key)</li><li>Borderlands 3: {B} (Foreign Key)</li></ul>
+    <h2>Active Borderlands 3 SHiFT Codes</h2><ul><li>{C} (Foreign Section)</li></ul>"""
+    assert [entry["code"] for entry in bounded_supplement(monkeypatch, parser, body)] == [A]
+
+
+@pytest.mark.parametrize("parser", ["polygon", "ign"])
+def test_supplement_bounded_sections_keep_nested_subsections_and_ign_expired_rows(monkeypatch, parser):
+    body = f"""<h2 id='all-borderlands-4-shift-codes'>All Active Borderlands 4 SHiFT Codes</h2>
+    <ul><li>{A} (Key)<ul><li>{B} (Skin)</li></ul></li></ul>
+    <h3>Cosmetic Codes</h3><ul><li>{B} (Skin)</li></ul>
+    <h2>Other SHiFT Codes and Rewards</h2><ul><li>{A} (Key)</li></ul>
+    <h2>Expired SHiFT codes</h2><table><tr><th>SHiFT Code</th><th>Reward</th></tr>
+    <tr><td>{C}</td><td>Expired Skin</td></tr></table><ul><li>{C} (Expired Skin)</li></ul>"""
+    rows = bounded_supplement(monkeypatch, parser, body)
+    actual = {entry["code"]: (entry["reward"], entry["expired"]) for entry in rows}
+    expected = {A: ("Key", False), B: ("Skin", False)}
+    if parser == "ign":
+        expected[C] = ("Expired Skin", True)
+    assert actual == expected
+
+
+@pytest.mark.parametrize("parser", ["polygon", "ign"])
+def test_supplement_without_positive_code_section_has_no_unbounded_fallback(monkeypatch, parser):
+    assert bounded_supplement(monkeypatch, parser, f"<h2>Comments</h2><ul><li>{B} (Comment)</li></ul>") == []
+
+
+@pytest.mark.parametrize("parser", ["polygon", "ign"])
+def test_supplement_existing_code_exclusion_does_not_open_unrelated_fallback(monkeypatch, parser):
+    body = f"""<h2 id='all-borderlands-4-shift-codes'>All Active Borderlands 4 SHiFT Codes</h2>
+    <ul><li>{A} (Key)</li></ul><h2>Comments</h2><ul><li>{B} (Comment)</li></ul>"""
+    assert bounded_supplement(monkeypatch, parser, body, existing={A}) == []
+
+
 def parse_status_article(monkeypatch, parser, html):
-    response(monkeypatch, html)
+    response(monkeypatch, html, source=parser if parser != "mentalmars" else None)
     if parser == "mentalmars":
         return [code for source in scraper.scrape_codes(scraper.webpages[0]) for code in source["codes"]]
     return getattr(scraper, "scrape_" + parser + "_bl4_codes")(set())
@@ -516,7 +633,7 @@ def test_section_status_stays_inside_sibling_heading_hierarchy(monkeypatch, pars
 
 
 def test_ign_section_expiration_and_actual_reward_columns(monkeypatch):
-    response(monkeypatch, (Path(__file__).parent / "fixtures/ign-sections.html").read_text())
+    response(monkeypatch, (Path(__file__).parent / "fixtures/ign-sections.html").read_text(), source="ign")
     codes = scraper.scrape_ign_bl4_codes(set())
     assert codes[0]["reward"] == '"Mint Chipset" Vault Hunter Skin'
     assert codes[0]["expired"] is False
@@ -528,7 +645,7 @@ def test_ign_expired_table_and_not_expired_list(monkeypatch):
     response(monkeypatch, f"""<h2>Expired SHiFT codes</h2><table>
     <tr><th>SHiFT Code</th><th>Reward</th><th>Expiry</th></tr>
     <tr><td>{A}</td><td>3 Keys</td><td>2020-01-01</td></tr></table>
-    <h2>Active codes</h2><ul><li>{B} (Skin) Not expired</li></ul>""")
+    <h2>Active codes</h2><ul><li>{B} (Skin) Not expired</li></ul>""", source="ign")
     codes = scraper.scrape_ign_bl4_codes(set())
     assert [(c["reward"], c["expires"], c["expired"]) for c in codes] == [
         ("3 Keys", "2020-01-01", True), ("Skin", "Unknown", False)]
@@ -602,7 +719,7 @@ def test_polygon_active_duplicates_merge_strong_metadata_in_both_orders(monkeypa
     response(monkeypatch, f"""<h2>Active Borderlands 4 SHiFT Codes</h2>
     <ul>{first}</ul><h3>Cosmetic Codes</h3><ul>{second}</ul>
     <h2>Expired Borderlands 4 SHiFT Codes</h2><ul>
-    <li>{B} (Expired-only fallback)</li><li>{A} (Unrelated expired reward)</li></ul>""")
+    <li>{B} (Expired-only fallback)</li><li>{A} (Unrelated expired reward)</li></ul>""", source="polygon")
     monkeypatch.setattr(scraper.requests, "get", Mock(side_effect=AssertionError("network forbidden")))
     assert scraper.scrape_polygon_bl4_codes(set()) == [dict(
         code=A, reward="Vault Hunter Skin", expires="Unknown", expired=True)]
@@ -611,14 +728,14 @@ def test_polygon_active_duplicates_merge_strong_metadata_in_both_orders(monkeypa
 
 def test_polygon_duplicate_active_does_not_open_expired_fallback(monkeypatch):
     response(monkeypatch, f"""<h2 id="all-borderlands-4-shift-codes">All Borderlands 4 Shift codes</h2>
-    <ul><li>{A} (Key)</li></ul><h2>Expired Borderlands 4 codes</h2><ul><li><s>{B}</s> (Key)</li></ul>""")
+    <ul><li>{A} (Key)</li></ul><h2>Expired Borderlands 4 codes</h2><ul><li><s>{B}</s> (Key)</li></ul>""", source="polygon")
     assert scraper.scrape_polygon_bl4_codes({A}) == []
 
 
 def test_polygon_scans_whole_active_section_not_unrelated_lists(monkeypatch):
     response(monkeypatch, f"""<h2 id="all-borderlands-4-shift-codes">All Borderlands 4 Shift codes</h2>
     <ul><li>{A} (Key)</li></ul><h3>Cosmetic codes</h3><ol><li>{B} (Skin)</li></ol>
-    <h2>Borderlands 3 codes</h2><ul><li>{C} (Other game)</li></ul>""")
+    <h2>Borderlands 3 codes</h2><ul><li>{C} (Other game)</li></ul>""", source="polygon")
     assert [c["code"] for c in scraper.scrape_polygon_bl4_codes(set())] == [A, B]
 
 
@@ -645,7 +762,7 @@ def test_selected_expiry_provenance_includes_non_date_evidence_without_weak_link
     code_html = f"<s>{A}</s>" if marked else A
     response(monkeypatch, f"""<h2>Active Borderlands 4 SHiFT Codes</h2><table>
     <tr><th>SHiFT Code</th><th>Reward</th><th>Expires</th></tr>
-    <tr><td>{code_html}</td><td>Unknown</td><td>{source_expiry}</td></tr></table>""")
+    <tr><td>{code_html}</td><td>Unknown</td><td>{source_expiry}</td></tr></table>""", source="ign")
     primary = [table([dict(row(), reward="Primary Reward")])]
     result = isolated_main(monkeypatch, tmp_path, previous(), primary,
                            {"scrape_ign_bl4_codes": parse_ign})
@@ -821,7 +938,7 @@ def test_secondary_inpage_duplicates_merge_stronger_metadata(monkeypatch, parser
     else:
         html = f"""<script>const GOLD_KEYS_DATA = [{{code:'{A}',title:'Unknown'}}];
         const SKINS_DATA = [{{code:'{A}',title:'Skin',expires:createDate(2020,1,1)}}];</script>"""
-    response(monkeypatch, html)
+    response(monkeypatch, html, source="ign" if parser == "scrape_ign_bl4_codes" else None)
     rows = getattr(scraper, parser)(set())
     assert len(rows) == 1
     assert (rows[0]["reward"], rows[0]["expires"], rows[0]["expired"]) == ("Skin", "2020-01-01T00:00:00+00:00", True)
@@ -1079,7 +1196,8 @@ def test_cached_excerpt_main_reconciliation_against_published_history(monkeypatc
                     "borderlands-the-pre-sequel-layout.html", "tiny-tina-s-wonderlands-layout.html"]
     pages = {page["sourceURL"]: (fixtures / name).read_text() for page, name in zip(scraper.webpages, layout_names)}
     pages["https://www.polygon.com/borderlands-4-active-shift-codes-redeem/"] = "<article>No candidates</article>"
-    pages["https://www.ign.com/wikis/borderlands-4/Borderlands_4_SHiFT_Codes"] = (fixtures / "ign-sections.html").read_text()
+    pages["https://www.ign.com/wikis/borderlands-4/Borderlands_4_SHiFT_Codes"] = supplement_fragment(
+        "ign", (fixtures / "ign-sections.html").read_text())
     pages["https://xsmashx88x.github.io/bl4shiftcodes/"] = """<script>const GOLD_KEYS_DATA = [{
        code:'CS5BT-STF9R-B9KSW-ZBJ33-BZHZF',title:'1 Gold Key',expires:createDate(2026,10,30,7,25,0,1)}];</script>"""
     seen = []
