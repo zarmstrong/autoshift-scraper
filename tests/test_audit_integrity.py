@@ -946,7 +946,7 @@ def test_supplement_rejects_foreign_game_declared_in_own_row(monkeypatch, parser
 
 
 @pytest.mark.parametrize("parser", ["polygon", "ign"])
-def test_supplement_bounded_sections_keep_nested_subsections_and_ign_expired_rows(monkeypatch, parser):
+def test_supplement_bounded_sections_keep_nested_subsections_and_owned_expired_rows(monkeypatch, parser):
     body = f"""<h2 id='all-borderlands-4-shift-codes'>All Active Borderlands 4 SHiFT Codes</h2>
     <ul><li>{A} (Key)<ul><li>{B} (Skin)</li></ul></li></ul>
     <h3>Cosmetic Codes</h3><ul><li>{B} (Skin)</li></ul>
@@ -956,8 +956,8 @@ def test_supplement_bounded_sections_keep_nested_subsections_and_ign_expired_row
     rows = bounded_supplement(monkeypatch, parser, body)
     actual = {entry["code"]: (entry["reward"], entry["expired"]) for entry in rows}
     expected = {A: ("Key", False), B: ("Skin", False)}
-    if parser == "ign":
-        expected[C] = ("Expired Skin", True)
+    # Round 9: both sources retain owned expired lists, not just IGN.
+    expected[C] = ("Expired Skin", True)
     assert actual == expected
 
 
@@ -994,11 +994,9 @@ def test_nearest_unambiguous_section_status_overrides_mixed_or_broader_headings(
     <h1>Borderlands 4 {parent}</h1><h2>{child}</h2><h3>Bonus Cosmetics</h3>
     <table><tr><th>SHiFT Code</th><th>Reward</th></tr><tr><td>{A}</td><td>Skin</td></tr></table>
     <ul><li>{B} (Skin)</li></ul></article>""")
-    if parser == "polygon" and expected:
-        assert rows == []
-    else:
-        assert rows
-        assert all(entry["expired"] is expected for entry in rows)
+    # Round 9: positive expired context is metadata for Polygon as well.
+    assert rows
+    assert all(entry["expired"] is expected for entry in rows)
 
 
 @pytest.mark.parametrize("parser", ["mentalmars", "ign", "polygon"])
@@ -1012,7 +1010,8 @@ def test_section_status_stays_inside_sibling_heading_hierarchy(monkeypatch, pars
             + "<h2>Expired Codes</h2><h3>Bonus Cosmetics</h3>" + section(C) + "</article>")
     rows = parse_status_article(monkeypatch, parser, html)
     actual = {entry["code"]: entry["expired"] for entry in rows}
-    assert actual == ({B: False} if parser == "polygon" else {A: True, B: False, C: True})
+    # Round 9: preserve both bounded expired siblings, without leaking into B.
+    assert actual == {A: True, B: False, C: True}
 
 
 def test_ign_section_expiration_and_actual_reward_columns(monkeypatch):
@@ -1087,15 +1086,14 @@ def test_nested_list_items_keep_enclosing_expired_section_context(monkeypatch, p
     rows = parse_status_article(monkeypatch, parser, f"""<article>
     <h2>Expired Borderlands 4 SHiFT Codes</h2><ul>
     <li>{A} (Key)<ul><li>{B} (Skin)</li></ul></li></ul></article>""")
-    if parser == "polygon":
-        assert rows == []
-    else:
-        assert {entry["code"] for entry in rows} == {A, B}
-        assert all(entry["expired"] for entry in rows)
+    # Round 9: an owned expired section supplies positive metadata, not an
+    # invitation to advertise the old active row through carry-forward.
+    assert {entry["code"] for entry in rows} == {A, B}
+    assert all(entry["expired"] for entry in rows)
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-def test_polygon_active_duplicates_merge_strong_metadata_in_both_orders(monkeypatch, reverse):
+def test_polygon_owned_duplicates_merge_strong_active_and_expired_metadata_in_both_orders(monkeypatch, reverse):
     weak = f"<li>{A}</li>"
     strong = f"<li><s>{A}</s> (Vault Hunter Skin)</li>"
     first, second = (strong, weak) if reverse else (weak, strong)
@@ -1104,15 +1102,19 @@ def test_polygon_active_duplicates_merge_strong_metadata_in_both_orders(monkeypa
     <h2>Expired Borderlands 4 SHiFT Codes</h2><ul>
     <li>{B} (Expired-only fallback)</li><li>{A} (Unrelated expired reward)</li></ul>""", source="polygon")
     monkeypatch.setattr(scraper.requests, "get", Mock(side_effect=AssertionError("network forbidden")))
-    assert scraper.scrape_polygon_bl4_codes(set()) == [dict(
-        code=A, reward="Vault Hunter Skin", expires="Unknown", expired=True)]
-    assert scraper.scrape_polygon_bl4_codes({A}) == []
+    # Round 9: keep bounded expired-only B; retain all old duplicate/reward guards.
+    expected = [dict(code=A, reward="Vault Hunter Skin", expires="Unknown", expired=True),
+                dict(code=B, reward="Expired-only fallback", expires="Unknown", expired=True)]
+    assert scraper.scrape_polygon_bl4_codes(set()) == expected
+    assert scraper.scrape_polygon_bl4_codes({A}) == expected[1:]
+    assert scraper.scrape_polygon_bl4_codes({A, B}) == []
 
 
-def test_polygon_duplicate_active_does_not_open_expired_fallback(monkeypatch):
+def test_polygon_duplicate_active_keeps_bounded_expired_evidence_without_fallback(monkeypatch):
     response(monkeypatch, f"""<h2 id="all-borderlands-4-shift-codes">All Borderlands 4 Shift codes</h2>
     <ul><li>{A} (Key)</li></ul><h2>Expired Borderlands 4 codes</h2><ul><li><s>{B}</s> (Key)</li></ul>""", source="polygon")
-    assert scraper.scrape_polygon_bl4_codes({A}) == []
+    # Round 9: excluded active duplicates cannot suppress an owned expired row.
+    assert scraper.scrape_polygon_bl4_codes({A}) == [dict(code=B, reward="Key", expires="Unknown", expired=True)]
 
 
 def test_polygon_scans_whole_active_section_not_unrelated_lists(monkeypatch):
@@ -1857,6 +1859,282 @@ def test_cold_multiscope_archive_is_game_code_wide_and_warm_records_are_identica
     assert warm[0]["codes"] == first[0]["codes"]
     assert warm[0]["meta"]["newcodecount"] == 0
     assert first == first_snapshot and tables == original_tables and baseline == original_history
+
+
+def catalog_history_run(tables, baseline):
+    output = scraper.generateAutoshiftJSON(tables, baseline, True)
+    scraper.carry_forward_previous_codes(output, baseline, True,
+        platform_mappings=scraper.authoritative_platforms(tables), confirmed_platforms=scraper.current_named_platforms(tables))
+    return output
+
+
+def catalog_lineage_fixture(code="5BW3B-F96CT-KXJFK-TB3B3-39BWZ"):
+    facts = json.loads((Path(scraper.__file__).parent / "audit-platform-repairs.json").read_text())
+    group = next(group for group in facts["repairs"] if group["code"] == code)
+    old = [dict(row(code), type="shift", game=group["game"], **lineage) for lineage in group["invalid_history"]]
+    return group, old
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("duplicate_audited", [False, True])
+def test_partial_projection_preserves_audit_archive_and_link_until_complete_repair(reverse, duplicate_audited):
+    group, old = catalog_lineage_fixture()
+    legitimate = dict(old[0], platform="steam", archived="2000-01-01T00:00:00Z", link="https://example.invalid/steam-history")
+    baseline = previous(old[0], legitimate)
+    if duplicate_audited:
+        baseline[0]["codes"].append(dict(old[0], expires="2001-01-01", expired=True))
+    original = copy.deepcopy(baseline)
+    steam = table([dict(row(group["code"]), reward="Steam Skin")], "steam", game=group["game"],
+                  platform_authoritative=True, platform_explicit=True)
+    weak = table([dict(row(group["code"]), reward="Weak Skin")], game=group["game"], platform_authoritative=True)
+    weak["sourceURL"] = "https://example.invalid/new-weak-source"
+    partial = [[weak, steam] if reverse else [steam, weak]]
+    complete = [[table([dict(row(group["code"]), reward="Complete Skin")], "pc", game=group["game"],
+                       platform_authoritative=True, platform_explicit=True), weak]]
+    direct = catalog_history_run(complete, baseline)
+    history = baseline
+    for _ in range(3):
+        history = catalog_history_run(partial, history)
+        retained = next(entry for entry in history[0]["codes"] if entry["platform"] == "xbox")
+        assert (retained["archived"], retained["link"]) == (old[0]["archived"], old[0]["link"])
+        assert retained["reward"] == "Weak Skin"  # Keep useful current metadata, not just the old row.
+        if duplicate_audited:
+            assert (retained["expires"], retained["expired"]) == ("2001-01-01", True)
+        assert history[0]["meta"]["newcodecount"] == 0
+    after = catalog_history_run(complete, history)
+    assert {entry["platform"]: entry for entry in after[0]["codes"]} == {
+        entry["platform"]: entry for entry in direct[0]["codes"]}
+    assert {entry["platform"] for entry in after[0]["codes"]} == {"steam", "epic"}
+    assert baseline == original
+
+
+def test_weak_expiry_and_reward_updates_do_not_destroy_retained_audit_provenance():
+    group, old = catalog_lineage_fixture()
+    baseline = previous(old[0], dict(old[0], platform="steam", archived="2000-01-01T00:00:00Z"))
+    for index in range(3):
+        weak = table([dict(row(group["code"]), reward="New Skin", expires="2001-01-01", expired=True)],
+                     game=group["game"], platform_authoritative=True)
+        weak["sourceURL"] = f"https://example.invalid/weak-{index}"
+        steam = table([row(group["code"])], "steam", game=group["game"], platform_authoritative=True, platform_explicit=True)
+        baseline = catalog_history_run([[steam, weak]], baseline)
+        retained = next(entry for entry in baseline[0]["codes"] if entry["platform"] == "xbox")
+        assert (retained["archived"], retained["link"]) == (old[0]["archived"], old[0]["link"])
+        assert (retained["reward"], retained["expires"], retained["expired"]) == ("New Skin", "2001-01-01", True)
+
+
+@pytest.mark.parametrize("changed", ["archived", "link", "both"])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("mode", ["projection", "carry-forward"])
+def test_duplicate_platform_lineages_keep_one_whole_unaudited_fingerprint(changed, reverse, mode):
+    group, old = catalog_lineage_fixture()
+    audited = dict(old[0], reward="Audited Skin")
+    protected = dict(audited, reward="Protected Skin")
+    if changed in {"archived", "both"}:
+        protected["archived"] = "2000-01-01T00:00:00Z"
+    if changed in {"link", "both"}:
+        protected["link"] = "https://example.invalid/changed-lineage"
+    entries = [protected, audited] if reverse else [audited, protected]
+    baseline = previous(*entries)
+    snapshot = copy.deepcopy(baseline)
+    weak = table([dict(row(group["code"]), reward="Weak Skin")], game=group["game"], platform_authoritative=True)
+    # This genuine old source URL plus another row's timestamp must not launder
+    # a changed lineage back into an exact audited fingerprint.
+    weak["sourceURL"] = audited["link"]
+    steam = table([row(group["code"])], "steam", game=group["game"], platform_authoritative=True, platform_explicit=True)
+    partial = [[steam, weak]] if mode == "projection" else []
+    history = catalog_history_run(partial, baseline)
+    retained = next(entry for entry in history[0]["codes"] if entry["platform"] == "xbox")
+    assert (retained["archived"], retained["link"]) == (protected["archived"], protected["link"])
+    complete = [[table([row(group["code"])], "pc", game=group["game"], platform_authoritative=True, platform_explicit=True)]]
+    after = catalog_history_run(complete, history)
+    still_protected = next(entry for entry in after[0]["codes"] if entry["platform"] == "xbox")
+    assert (still_protected["archived"], still_protected["link"]) == (protected["archived"], protected["link"])
+    assert baseline == snapshot
+
+
+def test_multiple_real_audited_fingerprints_survive_partial_then_repair_together():
+    facts = json.loads((Path(scraper.__file__).parent / "audit-platform-repairs.json").read_text())
+    group = next(group for group in facts["repairs"] if len(group["invalid_history"]) == 2
+                 and {entry["platform"] for entry in group["invalid_history"]} == {"steam", "epic"})
+    group, old = catalog_lineage_fixture(group["code"])
+    legitimate = dict(old[0], platform="xbox", archived="2000-01-01T00:00:00Z", link="https://example.invalid/legitimate")
+    baseline = previous(*old, legitimate)
+    weak = table([dict(row(group["code"]), reward="Weak Skin")], game=group["game"], platform_authoritative=True)
+    named = table([row(group["code"])], "xbox", game=group["game"], platform_authoritative=True, platform_explicit=True)
+    partial = [[named, weak]]
+    complete = [[table([dict(row(group["code"]), reward="Complete Skin")], game=group["game"], platform_authoritative=True)]]
+    history = baseline
+    for _ in range(3):
+        history = catalog_history_run(partial, history)
+        by_platform = {entry["platform"]: entry for entry in history[0]["codes"]}
+        for lineage in old:
+            retained = by_platform[lineage["platform"]]
+            assert (retained["archived"], retained["link"]) == (lineage["archived"], lineage["link"])
+    assert catalog_history_run(complete, history)[0]["codes"] == catalog_history_run(complete, baseline)[0]["codes"]
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_current_named_confirmation_still_protects_audited_history_and_metadata(duplicate):
+    group, old = catalog_lineage_fixture()
+    baseline = previous(*(old + old if duplicate else old))
+    sources = [[table([dict(row(group["code"]), reward="PC Skin")], "pc", game=group["game"], platform_authoritative=True, platform_explicit=True),
+                table([dict(row(group["code"]), reward="Xbox Skin", expired=True)], "xbox", game=group["game"], platform_authoritative=True, platform_explicit=True)]]
+    output = catalog_history_run(sources, baseline)
+    by_platform = {entry["platform"]: entry for entry in output[0]["codes"]}
+    assert set(by_platform) == {"steam", "epic", "xbox"}
+    assert (by_platform["xbox"]["reward"], by_platform["xbox"]["expired"]) == ("Xbox Skin", True)
+    assert not by_platform["steam"]["expired"] and not by_platform["epic"]["expired"]
+    assert output[0]["meta"]["newcodecount"] == 0
+
+
+def secondary_main_views(monkeypatch, tmp_path, baseline, source, body, *, title="Borderlands 4 SHiFT Codes"):
+    """Exercise the real parser and main, inspecting main's actual two views."""
+    views = {}
+    with monkeypatch.context() as patch:
+        response(patch, supplement_page(source, body, title=title,
+            after=f"<section id='comments'><h2>Expired SHiFT Codes</h2><ul><li>{C}</li></ul></section>"))
+        parse = getattr(scraper, f"scrape_{source}_bl4_codes")
+        generate = scraper.generateAutoshiftJSON
+        def observe(*args, **kwargs):
+            result = generate(*args, **kwargs)
+            views[args[2]] = result
+            return result
+        patch.setattr(scraper, "generateAutoshiftJSON", observe)
+        output = isolated_main(patch, tmp_path, baseline, [], {f"scrape_{source}_bl4_codes": parse})
+    return output, views
+
+
+@pytest.mark.parametrize("struck", [False, True])
+@pytest.mark.parametrize("active_duplicate", [False, True])
+def test_polygon_owned_generic_expired_rows_update_published_history_and_active_view(
+        monkeypatch, tmp_path, struck, active_duplicate):
+    expired = f"<s>{A}</s>" if struck else A
+    duplicate = f"<li>{A} (Active Key)</li>" if active_duplicate else ""
+    body = (f"<h2 id='all-borderlands-4-shift-codes'>Active Borderlands 4 SHiFT Codes</h2>"
+            f"<ul><li>{B} (Active Skin)</li>{duplicate}</ul>"
+            f"<h2>Expired Borderlands 4 SHiFT Codes</h2><ul><li>{expired} (Expired Skin)</li></ul>"
+            f"<h2>How to Redeem SHiFT Codes</h2><ul><li>{C} (Not a source)</li></ul>")
+    response(monkeypatch, supplement_page("polygon", body))
+    parse = scraper.scrape_polygon_bl4_codes
+    rows = parse(set())
+    assert {entry["code"]: entry["expired"] for entry in rows} == {A: True, B: False}
+    assert parse({A}) == [entry for entry in rows if entry["code"] == B]
+    assert parse({A, B}) == []
+    history = previous(dict(row(), type="shift", game="Borderlands 4", platform="universal",
+                            archived="2020-01-01T00:00:00Z", link="history"))
+    first, views = secondary_main_views(monkeypatch, tmp_path, history, "polygon", body)
+    by_code = {entry["code"]: entry for entry in first[0]["codes"]}
+    assert set(by_code) == {A, B}
+    assert by_code[A]["expired"] is True and by_code[B]["expired"] is False
+    assert by_code[A]["archived"] == "2020-01-01T00:00:00Z"
+    assert by_code[A]["link"] == "https://www.polygon.com/borderlands-4-active-shift-codes-redeem/"
+    assert {entry["code"] for entry in views[False][0]["codes"]} == {B}
+    warm, views = secondary_main_views(monkeypatch, tmp_path, first, "polygon", body)
+    assert warm[0]["codes"] == first[0]["codes"]
+    assert warm[0]["meta"]["newcodecount"] == 0
+    assert {entry["code"] for entry in views[False][0]["codes"]} == {B}
+
+
+def test_polygon_owned_expired_scope_does_not_open_excluded_regions_or_expire_steam(monkeypatch, tmp_path):
+    body = (f"<h2 id='all-borderlands-4-shift-codes'>Active Steam SHiFT Codes</h2><ul><li>{A} (Steam Key)</li></ul>"
+            + "".join(f"<{region}><h2>Expired SHiFT Codes</h2><ul><li>{C}</li></ul></{region}>"
+                      for region in ("aside", "nav", "footer", "article"))
+            + f"<h2>Expired Xbox SHiFT Codes</h2><ul><li>{A} (Xbox Skin)</li></ul>"
+            + f"<h2>Expired Borderlands 3 SHiFT Codes</h2><ul><li>{B}</li></ul>")
+    output, views = secondary_main_views(monkeypatch, tmp_path, previous(), "polygon", body)
+    assert {(entry["code"], entry["platform"], entry["expired"]) for entry in output[0]["codes"]} == {
+        (A, "steam", False), (A, "xbox", True)}
+    assert [(entry["code"], entry["platform"]) for entry in views[False][0]["codes"]] == [(A, "steam")]
+
+
+@pytest.mark.parametrize("source", ["ign", "polygon"])
+@pytest.mark.parametrize("position", ["prefix", "postfix", "subsection"])
+@pytest.mark.parametrize("label,platforms", [
+    ("Universal", {"universal"}), ("All Platforms", {"universal"}), ("All-Platforms", {"universal"}),
+    ("Xbox", {"xbox"}), ("Xbox 360", {"xbox"}), ("Xbox One", {"xbox"}),
+    ("Xbox One X", {"xbox"}), ("Xbox One S", {"xbox"}), ("Xbox One X/S", {"xbox"}),
+    ("Xbox Series X", {"xbox"}), ("Xbox Series S", {"xbox"}), ("Xbox Series X|S", {"xbox"}),
+    ("Xbox Series X/S", {"xbox"}), ("Xbox Series X & S", {"xbox"}), ("Xbox Series X and S", {"xbox"}),
+    ("Xbox Series S|X", {"xbox"}), ("Xbox Series X and Xbox Series S", {"xbox"}),
+    ("PlayStation", {"Playstation"}), ("PlayStation 3", {"Playstation"}),
+    ("PlayStation4", {"Playstation"}), ("PlayStation 5", {"Playstation"}),
+    ("PlayStation 4/5", {"Playstation"}), ("PS3", {"Playstation"}), ("PS4", {"Playstation"}),
+    ("PS5", {"Playstation"}), ("PS 5", {"Playstation"}), ("PS3/4/5", {"Playstation"}),
+    ("PS4 and PS5", {"Playstation"}), ("Steam", {"steam"}), ("Epic", {"epic"}),
+    ("Epic Games Store", {"epic"}), ("PC", {"steam", "epic"}), ("PC (Steam)", {"steam"}),
+    ("PC (Epic Games Store)", {"epic"}), ("PC (Steam and Epic Games)", {"steam", "epic"}),
+    ("Steam + Xbox Series X|S", {"steam", "xbox"}),
+    ("PC + Xbox Series X/S", {"steam", "epic", "xbox"}),
+    ("PC (Steam) + Xbox One S", {"steam", "xbox"}),
+    ("Steam + PS5", {"steam", "Playstation"}),
+    ("PC, Xbox and PlayStation", {"universal"})])
+def test_supported_platform_labels_are_admitted_by_real_secondary_parser_and_main(
+        monkeypatch, tmp_path, source, position, label, platforms):
+    if position == "prefix":
+        heading = f"<h2 id='all-borderlands-4-shift-codes'>Active {label} SHiFT Codes</h2>"
+    elif position == "postfix":
+        heading = f"<h2 id='all-borderlands-4-shift-codes'>Active SHiFT Codes for {label}</h2>"
+    else:
+        heading = f"<h2 id='all-borderlands-4-shift-codes'>Active SHiFT Codes</h2><h3>{label}</h3>"
+    body = heading + f"<ul><li>{A} (Key)</li></ul>"
+    output, views = secondary_main_views(monkeypatch, tmp_path, previous(), source, body,
+                                        title="Borderlands 4 SHiFT Codes for All Platforms")
+    assert {entry["platform"] for entry in output[0]["codes"]} == platforms
+    assert all(entry["code"] == A and entry["expired"] is False for entry in output[0]["codes"])
+    assert output[0]["meta"]["newcodecount"] == 1
+    for entry in output[0]["codes"]:
+        assert isinstance(entry["platform"], str)
+        assert set(entry) == {"code", "type", "game", "platform", "archived", "reward", "expires", "expired", "link"}
+        assert entry["link"] == ("https://www.ign.com/wikis/borderlands-4/Borderlands_4_SHiFT_Codes" if source == "ign"
+                                 else "https://www.polygon.com/borderlands-4-active-shift-codes-redeem/")
+    assert {entry["platform"] for entry in views[False][0]["codes"]} == platforms
+
+
+@pytest.mark.parametrize("source", ["ign", "polygon"])
+def test_new_label_admission_still_prefers_dedicated_scope_and_rejects_foreign_and_excluded_sections(
+        monkeypatch, tmp_path, source):
+    body = (f"<h2 id='all-borderlands-4-shift-codes'>Active Universal SHiFT Codes</h2><ul><li>{A}</li><li>{B}</li></ul>"
+            + "".join(f"<{region}><h2>Active Xbox Series X|S SHiFT Codes</h2><ul><li>{C}</li></ul></{region}>"
+                      for region in ("aside", "nav", "footer", "article"))
+            + f"<h2>Active Xbox Series X|S SHiFT Codes</h2><ul><li>{A}</li></ul>"
+            + f"<h2>Borderlands 3 Universal SHiFT Codes</h2><ul><li>{C}</li></ul>"
+            + f"<h2>How to Redeem Xbox SHiFT Codes</h2><ul><li>{C}</li></ul>")
+    output, _ = secondary_main_views(monkeypatch, tmp_path, previous(), source, body)
+    assert {(entry["code"], entry["platform"]) for entry in output[0]["codes"]} == {(A, "xbox"), (B, "universal")}
+
+
+@pytest.mark.parametrize("source", ["ign", "polygon"])
+@pytest.mark.parametrize("label", ["Xbox controller redemption", "Universal code redemption examples", "All Platforms comments",
+                                   "PC Steam troubleshooting", "Switch", "Xbox Series Fridge", "PS6"])
+def test_platform_word_alone_does_not_admit_unbounded_instruction_or_unsupported_sections(monkeypatch, source, label):
+    response(monkeypatch, supplement_page(source,
+        f"<h2 id='all-borderlands-4-shift-codes'>{label} SHiFT Codes</h2><ul><li>{A}</li></ul>"))
+    assert getattr(scraper, f"scrape_{source}_bl4_codes")(set()) == []
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("mode", ["projection", "carry-forward"])
+def test_multiple_protected_duplicates_choose_earliest_whole_pair_without_losing_expiry(reverse, mode):
+    group, old = catalog_lineage_fixture()
+    audited = dict(old[0], reward="Unknown")
+    early = dict(audited, archived="2000-01-01T00:00:00Z", link="https://example.invalid/early")
+    late = dict(audited, archived="2010-01-01T00:00:00Z", link="https://example.invalid/late",
+                reward="Known Skin", expires="2001-01-01", expired=True)
+    entries = [audited, early, late]
+    if reverse:
+        entries.reverse()
+    baseline = previous(*entries)
+    original = copy.deepcopy(baseline)
+    weak = table([dict(row(group["code"]), reward="Unknown")], game=group["game"], platform_authoritative=True)
+    steam = table([row(group["code"])], "steam", game=group["game"], platform_authoritative=True, platform_explicit=True)
+    output = catalog_history_run([[steam, weak]] if mode == "projection" else [], baseline)
+    by_platform = {entry["platform"]: entry for entry in output[0]["codes"]}
+    retained = by_platform["xbox"]
+    assert (retained["archived"], retained["link"]) == (early["archived"], early["link"])
+    assert (retained["reward"], retained["expires"], retained["expired"]) == ("Known Skin", "2001-01-01", True)
+    if mode == "projection":
+        assert by_platform["steam"]["expired"] is False
+    assert baseline == original
 
 
 def test_direct_cells_strikes_no_tbody(monkeypatch):

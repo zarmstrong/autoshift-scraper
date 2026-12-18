@@ -119,8 +119,9 @@ publication credentials are needed.
   characters. Rows are merged before tuple deduplication (`game`, `code`, `platform`).
   MentalMars code cells concatenate inline text without inserting separators;
   actual internal whitespace remains invalid. Reward cells keep human-readable spacing.
-  Shared codes can belong to multiple games. Archive history and new-code counts
-  use game/code identity, not platform expansion or source candidate counts.
+  Shared codes can belong to multiple games. New-code counts use game/code identity,
+  not platform expansion or source candidate counts. Archive history is also
+  game/code-wide, subject to the paired historical-provenance exception below.
 - Archive reconciliation compares ISO **timestamps** chronologically in UTC, not
   lexically. Both `T` and space separators, `Z`/numeric offsets, and datetime objects
   are supported; timezone-free timestamps explicitly mean UTC. The exact winning
@@ -132,7 +133,9 @@ publication credentials are needed.
   ambiguous archive text is not guessed or passed through expiry end-of-day rules.
 - BL4 supplements work without a MentalMars table. Matching records remain available
   for metadata improvement. IGN section-wide expired labels and reward cells are
-  parsed; Polygon does not import generic expired-section fallback lists as active.
+  parsed. Polygon retains rows from positively owned generic expired code lists as
+  expired evidence, so carry-forward cannot re-advertise an old active record. These
+  rows never emit as active discoveries; there is no document-wide expired fallback.
   IGN and Polygon preserve recognized platform scope from owned code-section headings
   before merging repeated candidates: identity is code plus expanded scope, not code
   alone. Main carries those scopes into separate source tables, so an expired Xbox
@@ -140,6 +143,12 @@ publication credentials are needed.
   expired sections retain their positive expiration evidence for those platforms.
   Named code headings, `Codes for Steam` forms and bounded platform-only subsections
   of supported code lists use the same classifier; unrelated sections remain excluded.
+  Classification and code-section admission share the same platform-label fragments:
+  universal/all-platform labels; Xbox 360/One/Series X/S model forms (including `X|S`
+  and `X/S`); PlayStation/PS 3/4/5; PC and named Steam/Epic stores. Prefix, `Codes for`
+  and parenthesized-store forms and recognized partial groups remain bounded code-list
+  grammar, not permission to scan instructions merely mentioning a platform. No new
+  platform family is inferred.
   Generic candidate rows retain their existing four-field shape; named/grouped rows
   may carry an internal optional `platform` annotation, never additional public-v2
   fields. Legacy caller exclusion sets remain per-code; main still requests all
@@ -183,7 +192,8 @@ publication credentials are needed.
   Date-only values expire at the end of that UTC day; offset-free timestamps use UTC.
   `Sept 11`, `???` and `Dec 15, 2026 ?` remain ambiguous; no year/date is invented.
   These are source designations, **not verified redemption results**.
-- Each record's existing `link` identifies the selected date/expiration evidence,
+- Except for the retained audit-lineage exception below, each record's existing
+  `link` identifies the selected date/expiration evidence,
   including retained `Never` or meaningful ambiguous expiry text; otherwise it uses
   positive expiration-flag evidence, then the reward source. `Unknown`/`???` expiry
   placeholders do not take over a known reward's origin. One link cannot represent every contributor to a
@@ -205,6 +215,18 @@ publication credentials are needed.
   fingerprints or current positive confirmation of an old platform preserve it.
   A missing code/page cannot consume its history. The catalog is not a new source,
   permanent code/platform blacklist, complete-inventory flag or second history store.
+  Narrow provenance exception: a surviving historical scope named in that group's
+  invalid-lineage facts keeps `archived` **and** `link` together from one whole input
+  lineage, in both projection and carry-forward. Among same-platform duplicates,
+  genuine unaudited/changed lineages take precedence over audited ones; chronological
+  archive selection chooses a whole row within that class, with stable ties. Never
+  assemble a catalog fingerprint from different rows or replace its source link with
+  weak current evidence. This preserves partial -> repeated partial -> complete repair
+  equivalence without relaxing exact matching or all-replacement requirements. Reward,
+  expiration and positive flags still merge within scope; in this exception `link`
+  denotes retained historical lineage, not the latest metadata contributor. Unrelated
+  scopes keep game/code-wide archive normalization, and cold discoveries still share
+  the earliest valid current game/code timestamp. No extra persistent fields/store exist.
   Archive/discovery/new-code identity still uses all history, including repaired
   labels. Other missing supplemental containers remain best-effort with no unbounded
   fallback; any unrecovered **fetch** failure or unsupported production MentalMars

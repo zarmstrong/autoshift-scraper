@@ -207,16 +207,26 @@ def section_headings(tag, root=None):
     return headings
 
 
+MODEL_LABEL_JOIN = r"\s*(?:[/|&+]|\band\b)\s*"
+PLATFORM_LABEL_PATTERNS = {
+    "steam": r"steam",
+    "epic": r"epic(?:\s+games(?:\s+store)?)?",
+    "pc": r"pc",
+    "xbox": rf"xbox(?:\s+(?:360|one(?:\s+[xs](?:{MODEL_LABEL_JOIN}[xs])?)?|series\s+[xs](?:{MODEL_LABEL_JOIN}[xs])?))?",
+    "Playstation": rf"(?:playstation(?:\s*[345](?:{MODEL_LABEL_JOIN}[345])*)?|ps\s*[345](?:{MODEL_LABEL_JOIN}[345])*)",
+    "universal": r"(?:universal|all[\s-]+platforms)",
+}
+
+
 def heading_platform(text):
+    recognized = {platform for platform, pattern in PLATFORM_LABEL_PATTERNS.items()
+                  if re.search(r"\b(?:" + pattern + r")\b", text, re.I)}
     # A named storefront is more specific than the incidental generic PC word.
-    labels = [store for store in ("steam", "epic") if re.search(r"\b" + store + r"\b", text, re.I)]
-    if not labels and re.search(r"\bpc\b", text, re.I):
+    labels = [store for store in ("steam", "epic") if store in recognized]
+    if not labels and "pc" in recognized:
         labels.append("pc")
-    if re.search(r"\bxbox\b", text, re.I):
-        labels.append("xbox")
-    if re.search(r"\b(playstation|ps[345])\b", text, re.I):
-        labels.append("Playstation")
-    if re.search(r"\b(universal|all platforms)\b", text, re.I):
+    labels.extend(platform for platform in ("xbox", "Playstation") if platform in recognized)
+    if "universal" in recognized:
         return "universal"
     if not labels:
         return None
@@ -557,6 +567,27 @@ def require_representable_platform_expiry(rows):
                                % pair)
 
 
+def retained_audit_lineage(prior, platform, repair):
+    """Keep an existing archive/link pair where normalization could erase audit proof.
+
+    Version 2 stores one row per scope. Prefer a genuine unaudited sibling when
+    duplicates mix audited and protected history; combining their fields could
+    manufacture an audited fingerprint and later delete legitimate history.
+    """
+    if repair is None:
+        return None
+    fingerprints = [lineage for lineage in repair["invalid_history"] if lineage["platform"] == platform]
+    entries = [entry for entry in prior if entry.get("platform") == platform]
+    if not fingerprints or not entries:
+        return None
+    protected = [entry for entry in entries if not any(
+        all(entry.get(field) == lineage[field] for field in ("archived", "link"))
+        for lineage in fingerprints)]
+    choices = protected or entries
+    archived = earliest_archive(entry.get("archived") for entry in choices)
+    return next((entry for entry in choices if entry.get("archived") is archived), choices[0])
+
+
 def generateAutoshiftJSON(website_code_tables, previous_codes, include_expired, *, repair_catalog=None):
     """Merge every source's metadata before tuple deduplication; never mutate inputs."""
     repairs = load_platform_repairs() if repair_catalog is None else repair_catalog
@@ -626,8 +657,12 @@ def generateAutoshiftJSON(website_code_tables, previous_codes, include_expired, 
             archived = earliest_archive(candidate.get("archived") for _, candidate in evidence[(game, code)])
         if not prior and (include_expired or not metadata["expired"]):
             new_pairs.add((game, code))
+        archived = archived or rows[0].get("archived")
+        lineage = retained_audit_lineage(prior, platform, repairs.get((game, code)))
+        if lineage is not None:
+            archived, metadata["link"] = lineage.get("archived"), lineage.get("link")
         autoshiftcodes.append(dict(code=code, type="shift", game=game, platform=platform,
-                                   archived=archived or rows[0].get("archived"), **metadata))
+                                   archived=archived, **metadata))
     emitted = {(entry["game"], entry["code"], entry["platform"]) for entry in autoshiftcodes}
     retained = [entry for pair, entries in history.items() for entry in entries
                 if (*pair, entry.get("platform")) not in emitted
@@ -681,7 +716,7 @@ def carry_forward_previous_codes(autoshift, previous_codes, include_expired, *, 
             groups.setdefault(key, []).append(entry)
     carried = 0
     require_representable_platform_expiry(autoshift[0]["codes"] + [entry for entries in groups.values() for entry in entries])
-    for (_, code, _), entries in groups.items():
+    for (game, code, platform), entries in groups.items():
         merged = merge_metadata(entries)
         if not include_expired and merged["expired"]:
             continue
@@ -689,6 +724,9 @@ def carry_forward_previous_codes(autoshift, previous_codes, include_expired, *, 
         archives = [e["archived"] for e in entries if e.get("archived")]
         if archives:
             entry["archived"] = earliest_archive(archives)
+        lineage = retained_audit_lineage(entries, platform, repairs.get((game, code)))
+        if lineage is not None:
+            entry["archived"], entry["link"] = lineage.get("archived"), lineage.get("link")
         autoshift[0]["codes"].append(entry)
         carried += 1
     return carried
@@ -847,13 +885,15 @@ def list_item_own_content(item):
 def bl4_code_list_heading(text):
     """Positive code-list labels, not instructions merely mentioning SHiFT codes."""
     text = re.sub(r"\b(?:borderlands\s*4|bl4)\b", "", text, flags=re.I)
-    text = re.sub(r"[,/+&()]|\band\b", " ", text, flags=re.I)
+    # Fold complete recognized labels (including model separators) before
+    # punctuation normalization. Scope is still classified from the raw heading.
+    text = re.sub(r"\b(?:" + "|".join(PLATFORM_LABEL_PATTERNS.values()) + r")\b", "pc", text, flags=re.I)
+    text = re.sub(r"[,/+&|()]|\band\b", " ", text, flags=re.I)
     text = " ".join(text.split())
-    platforms = r"(?:pc|steam|epic(?:\s+games(?:\s+store)?)?|xbox|playstation|ps[345])"
     return re.fullmatch(
         r"(?:(?:all|active|expired|not|never|no longer|other|current|new|bonus|cosmetic|cosmetics|"
-        r"permanent|shift|" + platforms + r"|20\d{2})\s+)*codes(?:\s+rewards)?"
-        r"(?:\s+for\s+" + platforms + r"(?:\s+" + platforms + r")*)?", text, re.I) is not None
+        r"permanent|shift|pc|20\d{2})\s+)*codes(?:\s+rewards)?"
+        r"(?:\s+for\s+pc(?:\s+pc)*)?", text, re.I) is not None
 
 
 def bl4_code_section_headings(node, root, context):
@@ -908,8 +948,6 @@ def scrape_polygon_bl4_codes(existing_codes_set):
                 continue
             # No broad retry scan just because an active list was all duplicates.
             platform = section_platform(headings) or "universal"
-            if section_is_expired(headings) and expanded_platforms(platform) == ("universal",):
-                continue
             if any((games := mentioned_games(h)) and "Borderlands 4" not in games for h in headings):
                 continue
             content = list_item_own_content(li)
