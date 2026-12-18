@@ -3079,3 +3079,149 @@ def test_round15_gate5_row_header_th_does_not_shift_mentalmars_columns(monkeypat
              f"<tr><th scope='row'>{A}</th><td>Key</td><td>{status}</td></tr></table></article>", primary=True)
     rows = [entry for t in scraper.scrape_codes(scraper.webpages[0]) for entry in t["codes"]]
     assert [(r["code"], r["reward"], r["expired"]) for r in rows] == [(A, "Key", expired)]
+
+
+def test_round16_mixed_storefront_status_does_not_expire_alias_or_spread_next_run(monkeypatch, tmp_path):
+    """A Steam-only expiry must not mark legacy pc expired, nor reach Epic on the next identical run."""
+    history = previous(dict(row(), type="shift", game="Borderlands 4", platform="pc",
+                            archived="2024-01-01 00:00:00", link="https://example.invalid/old"))
+    primary = [table([row()], "pc", platform_authoritative=True, platform_explicit=True),
+               table([dict(row(), expired=True)], "steam", platform_authoritative=True, platform_explicit=True)]
+    runs = []
+    for _ in range(2):
+        history = isolated_main(monkeypatch, tmp_path, history, primary)
+        runs.append({e["platform"]: e["expired"] for e in history[0]["codes"] if e["code"] == A})
+    assert runs == [{"steam": True, "epic": False, "pc": False}] * 2
+
+
+def test_round16_all_storefronts_expired_still_expire_alias(monkeypatch, tmp_path):
+    history = previous(dict(row(), type="shift", game="Borderlands 4", platform="pc",
+                            archived="2024-01-01 00:00:00", link="https://example.invalid/old"))
+    primary = [table([dict(row(), expired=True)], "pc", platform_authoritative=True, platform_explicit=True)]
+    out = isolated_main(monkeypatch, tmp_path, history, primary)
+    assert {e["platform"]: e["expired"] for e in out[0]["codes"] if e["code"] == A} == {
+        "steam": True, "epic": True, "pc": True}
+
+
+@pytest.mark.parametrize("headers,expected", [
+    (("SHiFT Code", "Xbox Reward", "Expires"), "universal"),
+    (("Reward", "Expires", "PlayStation Notes", "SHiFT Code"), "universal"),
+    (("Xbox SHiFT Code", "Reward", "Expires"), "xbox"),
+])
+def test_round16_only_the_code_column_header_scopes_a_table(monkeypatch, headers, expected):
+    cells = {"SHiFT Code": A, "Xbox SHiFT Code": A}
+    head = "".join(f"<th>{h}</th>" for h in headers)
+    body = "".join(f"<td>{cells.get(h, 'Key' if 'Reward' in h else 'Unknown')}</td>" for h in headers)
+    response(monkeypatch, f"<article><h1>Borderlands 4 SHiFT Codes</h1><h2>Active SHiFT Codes</h2>"
+             f"<table><tr>{head}</tr><tr>{body}</tr></table></article>", primary=True)
+    assert [t["platform"] for t in scraper.scrape_codes(scraper.webpages[0])] == [expected]
+
+
+@pytest.mark.parametrize("headers", [None, {"Content-Type": "text/html; charset=utf-8"}])
+def test_round16_utf8_pages_decode_even_when_a_charset_sniffer_guesses_cp1252(monkeypatch, headers):
+    """bs4 may consult chardet when markup has no meta charset; that guess must not beat UTF-8."""
+    import bs4.dammit
+    monkeypatch.setattr(bs4.dammit, "_chardet_dammit", lambda s: "windows-1252")
+    html = supplement_fragment("polygon", f"""<h2 id="all-borderlands-4-shift-codes">Active SHiFT Codes</h2>
+    <ul><li>{A} (Key) - weren\u2019t expired</li></ul>""")
+    monkeypatch.setattr(scraper, "fetch_source_page", lambda url: SimpleNamespace(
+        content=html.encode("utf-8"), text=html, status_code=200, headers=headers or {}))
+    assert [(c["code"], c["expired"]) for c in scraper.scrape_polygon_bl4_codes(set())] == [(A, False)]
+
+
+def test_round16_http_charset_header_is_honoured(monkeypatch):
+    html = "<html><body><p>Caf\u00e9 \u2019</p></body></html>"
+    response_obj = SimpleNamespace(content=html.encode("cp1252"), headers={"Content-Type": "text/html; charset=windows-1252"})
+    assert scraper.page_soup(response_obj).p.get_text() == "Caf\u00e9 \u2019"
+
+
+def _frozen_clock(monkeypatch, when):
+    from datetime import datetime as real_datetime
+
+    class Frozen(real_datetime):
+        @classmethod
+        def now(cls, tz=None):
+            moment = real_datetime.fromisoformat(when)
+            return moment if tz is None else moment.astimezone(tz)
+    monkeypatch.setattr(scraper, "datetime", Frozen)
+
+
+def test_round16_gate_alias_takes_latest_storefront_date_and_never_spreads_sibling_dates(monkeypatch, tmp_path):
+    history = previous(dict(row(), type="shift", game="Borderlands 4", platform="pc",
+                            archived="2024-01-01 00:00:00", link="https://example.invalid/old"))
+    primary = [table([dict(row(), expires="2027-01-05")], "steam", platform_authoritative=True, platform_explicit=True),
+               table([dict(row(), expires="2027-06-30")], "epic", platform_authoritative=True, platform_explicit=True)]
+    runs = []
+    for when in ["2026-12-18T12:00:00+00:00", "2027-01-10T12:00:00+00:00", "2027-01-11T12:00:00+00:00"]:
+        _frozen_clock(monkeypatch, when)
+        history = isolated_main(monkeypatch, tmp_path, history, primary)
+        runs.append({e["platform"]: (e["expires"], e["expired"]) for e in history[0]["codes"] if e["code"] == A})
+    assert runs[0] == {"steam": ("2027-01-05", False), "epic": ("2027-06-30", False), "pc": ("2027-06-30", False)}
+    assert runs[1] == runs[2] == {"steam": ("2027-01-05", True), "epic": ("2027-06-30", False), "pc": ("2027-06-30", False)}
+
+
+def test_round16_gate_alias_without_a_date_on_every_storefront_has_no_date(monkeypatch, tmp_path):
+    history = previous(dict(row(), type="shift", game="Borderlands 4", platform="pc",
+                            archived="2024-01-01 00:00:00", link="https://example.invalid/old"))
+    primary = [table([dict(row(), expires="2027-01-05")], "steam", platform_authoritative=True, platform_explicit=True),
+               table([row()], "epic", platform_authoritative=True, platform_explicit=True)]
+    _frozen_clock(monkeypatch, "2027-01-10T12:00:00+00:00")
+    out = isolated_main(monkeypatch, tmp_path, history, primary)
+    assert {e["platform"]: (e["expires"], e["expired"]) for e in out[0]["codes"] if e["code"] == A} == {
+        "steam": ("2027-01-05", True), "epic": ("Unknown", False), "pc": ("Unknown", False)}
+
+
+@pytest.mark.parametrize("header,meta", [("text/html; charset=undefined", ""), ("text/html", '<meta charset="undefined">')])
+def test_round16_gate_undecodable_charset_names_fall_through(monkeypatch, header, meta):
+    html = supplement_fragment("polygon", f"""{meta}<h2 id="all-borderlands-4-shift-codes">Active SHiFT Codes</h2>
+    <ul><li>{A} (Key) - weren\u2019t expired</li></ul>""")
+    monkeypatch.setattr(scraper, "fetch_source_page", lambda url: SimpleNamespace(
+        content=html.encode("utf-8"), text=html, status_code=200, headers={"Content-Type": header}))
+    assert [(c["code"], c["expired"]) for c in scraper.scrape_polygon_bl4_codes(set())] == [(A, False)]
+
+
+@pytest.mark.parametrize("charset", ["ISO-8859-1", "windows-1252"])
+def test_round16_gate_utf8_bom_beats_a_legacy_header_charset(monkeypatch, charset):
+    html = supplement_fragment("polygon", f"""<h2 id="all-borderlands-4-shift-codes">Active SHiFT Codes</h2>
+    <ul><li>{A} (Key) - weren\u2019t expired</li></ul>""")
+    monkeypatch.setattr(scraper, "fetch_source_page", lambda url: SimpleNamespace(
+        content=b"\xef\xbb\xbf" + html.encode("utf-8"), text=html, status_code=200,
+        headers={"Content-Type": f"text/html; charset={charset}"}))
+    assert [(c["code"], c["expired"]) for c in scraper.scrape_polygon_bl4_codes(set())] == [(A, False)]
+    soup = scraper.page_soup(SimpleNamespace(content=b"\xef\xbb\xbf<p>Caf\xc3\xa9</p>",
+                                             headers={"Content-Type": f"text/html; charset={charset}"}))
+    assert soup.p.get_text() == "Caf\u00e9" and "\u00ef\u00bb\u00bf" not in str(soup)
+
+
+def _polygon_bytes(monkeypatch, body, content_type):
+    monkeypatch.setattr(scraper, "fetch_source_page", lambda url: SimpleNamespace(
+        content=body, status_code=200, headers={"Content-Type": content_type} if content_type else {}))
+    return [(c["code"], c["expired"]) for c in scraper.scrape_polygon_bl4_codes(set())]
+
+
+def _polygon_fragment(meta=""):
+    return supplement_fragment("polygon", f"""{meta}<h2 id="all-borderlands-4-shift-codes">Active SHiFT Codes</h2>
+    <ul><li>{A} (Key) - weren\u2019t expired</li></ul>""")
+
+
+@pytest.mark.parametrize("content_type", ["text/html; charset=ISO-8859-1", "text/html; charset=latin1",
+                                          "text/html; charset=us-ascii", "text/html; charset=windows-1252", None])
+def test_round16_gate2_legacy_cp1252_page_under_latin1_labels(monkeypatch, content_type):
+    assert _polygon_bytes(monkeypatch, _polygon_fragment().encode("cp1252"), content_type) == [(A, False)]
+
+
+def test_round16_gate2_markup_declared_latin1_means_windows_1252(monkeypatch):
+    body = _polygon_fragment('<meta charset="iso-8859-1">').encode("cp1252")
+    assert _polygon_bytes(monkeypatch, body, None) == [(A, False)]
+
+
+@pytest.mark.parametrize("content_type", ["text/html; charset=ISO-8859-1", "text/html; charset=windows-1252"])
+def test_round16_gate2_utf8_page_mislabelled_by_the_server_stays_utf8(monkeypatch, content_type):
+    body = _polygon_fragment('<meta charset="utf-8">').encode("utf-8")
+    assert _polygon_bytes(monkeypatch, body, content_type) == [(A, False)]
+
+
+def test_round16_gate2_bomless_utf16_label_is_honoured():
+    soup = scraper.page_soup(SimpleNamespace(content="<p>Caf\u00e9</p>".encode("utf-16-le"),
+                                             headers={"Content-Type": "text/html; charset=utf-16le"}))
+    assert soup.p.get_text() == "Caf\u00e9"

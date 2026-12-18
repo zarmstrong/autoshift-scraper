@@ -1,6 +1,8 @@
 import requests
 from bs4 import BeautifulSoup
+from bs4.dammit import EncodingDetector
 import json, base64
+import codecs
 import re
 import time
 import tempfile
@@ -248,7 +250,8 @@ def table_platform(headings, headers):
     suppresses a specific header such as "PC SHiFT Code": that header is dedicated scope.
     """
     section = section_platform(headings)
-    header = heading_platform(" ".join(headers))
+    # Only the code column's own header scopes the table ("Xbox Reward" does not).
+    header = heading_platform(" ".join(h for h in headers if "code" in remap_dict_keys({h: None})))
     specific = header is not None and expanded_platforms(header) != ("universal",)
     if specific and (section is None or expanded_platforms(section) == ("universal",)):
         return header, True
@@ -301,7 +304,7 @@ def scrape_codes(webpage):
     _L.info("Requesting webpage for %s", webpage.get("game"))
     r = fetch_source_page(webpage.get("sourceURL"))
     scraped_at = datetime.now(timezone.utc)
-    soup = BeautifulSoup(r.content, "html.parser")
+    soup = page_soup(r)
     root = mentalmars_article_root(soup, webpage.get("sourceURL"))
     tables = root.find_all("table")
     selected = []
@@ -719,6 +722,33 @@ def generateAutoshiftJSON(website_code_tables, previous_codes, include_expired, 
 # that is temporarily down or empty can't drop codes from the published file.
 # Call this once, after all scrapers have run: carried-forward codes must not be
 # in the scrapers' existing_codes_set, or a source couldn't update them.
+def alias_evidence(atoms, rows):
+    """One evidence row for a group alias (e.g. `pc`) from its storefronts' records.
+
+    The alias stands for every storefront, so it is expired only when all of them
+    are, and it carries a concrete date only when every storefront has one (the
+    latest, i.e. when the last storefront stops working). Inheriting the earliest
+    sibling date or flag would let one storefront's expiry reach the others on a
+    later run, because alias history applies to each of its storefronts.
+    """
+    per = {}
+    for atom in sorted(atoms, key=str):
+        atom_rows = [row for row in rows if row.get("platform") == atom]
+        if not atom_rows:
+            return []
+        per[atom] = merge_metadata(atom_rows)
+    dated = {atom: parse_expiry(m["expires"]) for atom, m in per.items()}
+    order = sorted(per, key=lambda atom: (per[atom]["expired"], atom))  # active storefronts first
+    if all(dt is not None for dt in dated.values()):
+        source = max(per, key=lambda atom: (dated[atom], atom))
+        expires = per[source]["expires"]
+    else:
+        source, expires = order[0], "Unknown"
+    reward = next((per[atom]["reward"] for atom in order if useful_text(per[atom]["reward"])), per[order[0]]["reward"])
+    return [dict(platform=None, reward=reward, expires=expires, link=per[source].get("link"),
+                 expired=all(m["expired"] for m in per.values()))]
+
+
 def carry_forward_previous_codes(autoshift, previous_codes, include_expired, *, platform_mappings=None,
                                  repair_catalog=None, current_records=None, confirmed_platforms=None):
     repairs = load_platform_repairs() if repair_catalog is None else repair_catalog
@@ -755,8 +785,8 @@ def carry_forward_previous_codes(autoshift, previous_codes, include_expired, *, 
         atoms = set(expanded_platforms(platform))
         evidence = []
         if len(atoms) > 1 and atoms <= covered.get((game, code), set()):
-            evidence = [e for e in current_atoms if e.get("game") == game
-                        and canonical_code(e.get("code")) == code and e.get("platform") in atoms]
+            evidence = alias_evidence(atoms, [e for e in current_atoms if e.get("game") == game
+                                              and canonical_code(e.get("code")) == code])
         merged = merge_metadata(evidence + entries)  # current evidence first, history last
         if not include_expired and merged["expired"]:
             continue
@@ -977,7 +1007,7 @@ def scrape_polygon_bl4_codes(existing_codes_set):
     _L.info("Requesting Polygon BL4 codes: %s", url)
     r = fetch_source_page(url)
     try:
-        soup = BeautifulSoup(r.content, "html.parser")
+        soup = page_soup(r)
         root = None
         # Prefer the publisher's legacy anchor, then any positively worded BL4
         # code-list h2 in the same main article body (anchors change; the owned
@@ -1090,6 +1120,45 @@ STATUS_CELL_EXPIRED = re.compile(
     r"|no\s+longer\s+active|inactive)[\s.!" + _CHECKS + r"]*", re.I)
 
 
+def page_soup(response):
+    """Parse a fetched page with the right text encoding.
+
+    Order: a byte-order mark; then UTF-8 when the bytes are strictly valid UTF-8
+    (pure ASCII decodes identically either way, and legacy text with bytes >= 0x80
+    is practically never valid UTF-8, while servers often mislabel UTF-8 pages as
+    ISO-8859-1); then the HTTP Content-Type charset; then the markup's declaration.
+    A charset naming UTF-16/32 is honoured before the UTF-8 check. As in browsers
+    (WHATWG), latin-1/ASCII labels mean windows-1252. bs4's own sniffing (chardet
+    when installed) is the last resort because it can misread UTF-8 punctuation as
+    cp1252 ("weren\u2019t" -> "weren\u00e2\u20ac\u2122t") and defeat negative-expiry
+    wording, which would make an expiry sticky.
+    """
+    content = response.content
+    # A byte-order mark is definitive (WHATWG); bs4 honours it before anything else.
+    if isinstance(content, str) or content.startswith((codecs.BOM_UTF8, codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return BeautifulSoup(content, "html.parser")
+    header = (getattr(response, "headers", None) or {}).get("Content-Type", "") or ""
+    match = re.search(r"charset\s*=\s*[\"']?([\w.:-]+)", header, re.I)
+    labels = [match.group(1)] if match else []
+    declared = EncodingDetector.find_declared_encoding(content, is_html=True)
+    labels += [declared] if declared else []
+    codecs_named = []
+    for label in labels:
+        try:
+            codec = codecs.lookup(label).name
+        except LookupError:  # e.g. charset=undefined: try the next one
+            continue
+        codecs_named.append("cp1252" if codec in ("latin-1", "iso8859-1", "ascii") else codec)
+    wide = [codec for codec in codecs_named if codec.startswith(("utf-16", "utf-32"))]
+    for codec in wide[:1] + ["utf-8"] + codecs_named:
+        try:
+            text = content.decode(codec)
+        except (LookupError, UnicodeError):
+            continue
+        return BeautifulSoup(text, "html.parser")
+    return BeautifulSoup(content, "html.parser")
+
+
 def status_cell_expired(value):
     """Explicit expiration-status cell: only positive expiry evidence expires a row.
 
@@ -1126,7 +1195,7 @@ def scrape_ign_bl4_codes(existing_codes_set):
     _L.info("Requesting IGN BL4 codes: %s", url)
     r = fetch_source_page(url)
     try:
-        soup = BeautifulSoup(r.content, "html.parser")
+        soup = page_soup(r)
         root = next((candidate for candidate in soup.select("main .wiki-guide-content .wiki-page .wiki-html")
                      if any(article_owns_node(h, candidate) and bl4_code_list_heading(h.get_text(" ", strip=True))
                             for h in candidate.find_all("h2"))), None)

@@ -100,7 +100,8 @@ publication credentials are needed.
   headings provide the explicit classification, even under an all-platform article title.
   When no enclosing section names a specific platform (neutral sections, a broad
   all-platform article title, or no heading at all), a specific code-column header
-  such as `PC SHiFT Code` is likewise explicit, authoritative scope, so a generic
+  such as `PC SHiFT Code` (only the code column's own header; `Xbox Reward` does not
+  scope a table) is likewise explicit, authoritative scope, so a generic
   occurrence elsewhere cannot add `universal`; broad all-platform headers stay
   generic. A named section still wins over a reused column header. MentalMars
   tables and IGN table rows use this same rule, and IGN carries the header scope
@@ -189,8 +190,10 @@ publication credentials are needed.
   exists, its cell is not also scanned as free row text. A legacy `pc` (or other group) history row is
   preserved, and when this run generated records for all of its storefronts their
   current expiration/reward evidence applies to it (current evidence ranks ahead of
-  history, as everywhere else) (carried-forward history is never
-  treated as current evidence), so it cannot keep an expired code active. MentalMars, IGN and Polygon
+  history; carried-forward history is never treated as current evidence). The group
+  row is expired only when every storefront is, and it carries a concrete date only
+  when every storefront has one (the latest), so one storefront's expiry flag or date
+  never spreads to its siblings on a later run. MentalMars, IGN and Polygon
   use the nearest unambiguous Active/Expired/Not expired heading; mixed-status titles
   are neutral, and neutral year/cosmetic subheadings inherit their enclosing status.
   Negated activity (`No Longer Active`, `Not Active`, `Inactive`) is expired status;
