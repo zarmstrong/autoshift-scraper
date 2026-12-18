@@ -1033,14 +1033,19 @@ def test_ign_expired_table_and_not_expired_list(monkeypatch):
         ("3 Keys", "2020-01-01", True), ("Skin", "Unknown", False)]
 
 
-def test_xsmash_seventh_timezone_argument_matches_create_date_helper(monkeypatch):
-    response(monkeypatch, """<script>
-    // Cached helper: new Date(Date.UTC(year, month-1, day, hour-timeZone, minute, second))
-    const GOLD_KEYS_DATA = [{code: "CS5BT-STF9R-B9KSW-ZBJ33-BZHZF",
-      expires: createDate(2026, 10, 30, 7, 25, 0, 1), title: "3 Golden Keys"}];
+@pytest.mark.parametrize("offset,expected", [
+    ("1", "2026-10-30T06:25:00+00:00"),
+    # Node results from the actual cached helper; fractional hours are not truncated.
+    ("5.5", "2026-10-30T01:55:00+00:00"), ("-5.5", "2026-10-30T12:55:00+00:00"),
+    ("8.5", "2026-10-29T22:55:00+00:00"), ("-8.5", "2026-10-30T15:55:00+00:00")])
+def test_xsmash_seventh_timezone_argument_matches_create_date_helper(monkeypatch, offset, expected):
+    response(monkeypatch, f"""<script>
+    // Cached helper: new Date(Date.UTC(year, month - 1, day, hour, minute, second) - (timeZone * 60 * 60 * 1000))
+    const GOLD_KEYS_DATA = [{{code: "CS5BT-STF9R-B9KSW-ZBJ33-BZHZF",
+      expires: createDate(2026, 10, 30, 7, 25, 0, {offset}), title: "3 Golden Keys"}}];
     </script>""")
     codes = scraper.scrape_xsmash_codes(set())
-    assert codes[0]["expires"] == "2026-10-30T06:25:00+00:00"
+    assert codes[0]["expires"] == expected
     assert codes[0]["expired"] is True
 
 
