@@ -241,6 +241,21 @@ def section_platform(headings):
     return next((scope for heading in headings if (scope := heading_platform(heading))), None)
 
 
+def table_platform(headings, headers):
+    """Section scope, else a specific code-column header; returns (scope, header_scoped).
+
+    A dedicated named section wins over a reused header (Pre-Sequel console tables
+    use a PC-labelled column). Neutral or broad all-platform context never
+    suppresses a specific header such as "PC SHiFT Code": that header is dedicated scope.
+    """
+    section = section_platform(headings)
+    header = heading_platform(" ".join(headers))
+    specific = header is not None and expanded_platforms(header) != ("universal",)
+    if specific and (section is None or expanded_platforms(section) == ("universal",)):
+        return header, True
+    return (section if section is not None else header), False
+
+
 def mentioned_games(text):
     patterns = {
         "Borderlands 4": r"borderlands\s*4\b|\bbl4\b",
@@ -314,14 +329,12 @@ def scrape_codes(webpage):
         if reason:
             _L.info(" Skipped table %d [%s]: %s", index, context, reason)
             continue
-        platform = section_platform(headings)
         # Broad all-platform context is generic evidence, not a dedicated
         # single-platform section; it must not tie with PC/console headings.
-        # When no section names a platform, a specific code-column header (e.g.
-        # "PC SHiFT Code") is dedicated scope too. Section context still wins
-        # over a reused header (Pre-Sequel console tables with a PC column).
-        if platform is None:
-            platform = heading_platform(" ".join(headers))
+        # When no section names a specific platform, a specific code-column
+        # header (e.g. "PC SHiFT Code") is dedicated scope too. Section context
+        # still wins over a reused header (Pre-Sequel console tables with a PC column).
+        platform, header_scoped = table_platform(headings, headers)
         explicit = platform is not None and expanded_platforms(platform) != ("universal",)
         # Compatibility for small heading-free legacy callers only. Production
         # config has no positional mapping, and article context always wins.
@@ -355,7 +368,9 @@ def scrape_codes(webpage):
             "game": webpage.get("game"), "platform": platform,
             "sourceURL": webpage.get("sourceURL"), "archived": scraped_at,
             "raw_table_html": str(table), "codes": rows,
-            "platform_authoritative": bool(headings), "platform_explicit": explicit,
+            # A specific column header is authoritative even without headings;
+            # heading-free header-neutral tables stay weak (legacy fallback).
+            "platform_authoritative": bool(headings) or header_scoped, "platform_explicit": explicit,
         })
         _L.info(" Selected table %d [%s]: platform=%s rows=%d", index, context, platform, len(rows))
     _L.info(" %s: figures=%d tables=%d selected=%d skipped=%d", webpage.get("game"),
@@ -617,6 +632,10 @@ def generateAutoshiftJSON(website_code_tables, previous_codes, include_expired, 
                            if not audited_invalid_history(entry, authority, repairs, confirmed)
                            for platform in expanded_platforms(entry.get("platform"))}
                     for pair, entries in history.items()}
+    # Catalog fact plus current positive replacement evidence establishes the
+    # replacement scope: removing an audited lineage must emit its replacement.
+    replacements = {pair: set(repairs[pair]["replacement_platforms"]) for pair, entries in history.items()
+                    if any(audited_invalid_history(entry, authority, repairs, confirmed) for entry in entries)}
     grouped = {}
     evidence = {}
     projected = set()
@@ -636,7 +655,8 @@ def generateAutoshiftJSON(website_code_tables, previous_codes, include_expired, 
                     known = known_scopes.get(pair, set())
                     preferred = authority.get(pair, {"universal"})
                     targets = known | (preferred - {"universal"}) if known else preferred
-                    if known and "universal" not in known and pair not in projected:
+                    targets = set(targets) | replacements.get(pair, set())
+                    if known and "universal" not in targets and pair not in projected:
                         _L.warning("Platform ambiguity for %s/%s: universal evidence projected onto known scopes %s; "
                                    "manual review and named-platform evidence required before broadening",
                                    game, code, sorted(targets, key=str))
@@ -904,7 +924,7 @@ def bl4_code_list_heading(text):
     text = re.sub(r"[,/+&|()]|\band\b", " ", text, flags=re.I)
     text = " ".join(text.split())
     return re.fullmatch(
-        r"(?:(?:all|active|expired|not|never|no longer|other|current|new|bonus|cosmetic|cosmetics|"
+        r"(?:(?:all|active|inactive|expired|not|never|no longer|other|current|new|bonus|cosmetic|cosmetics|"
         r"permanent|shift|pc|20\d{2})\s+)*codes(?:\s+rewards)?"
         r"(?:\s+for\s+pc(?:\s+pc)*)?", text, re.I) is not None
 
@@ -991,11 +1011,19 @@ def explicitly_expired(text):
     return bool(re.search(r"\bexpired\b", text, re.I))
 
 
+NEGATED_ACTIVE = r"\b(?:not|no\s+longer)\s+active\b(?!\s+yet\b)|\binactive\b"
+
+
 def section_is_expired(headings):
-    """Nearest unambiguous status wins; mixed titles and neutral headings defer."""
+    """Nearest unambiguous status wins; mixed titles and neutral headings defer.
+
+    Negated activity ("No Longer Active", "Not Active", "Inactive") is expired
+    status, never active status; "Not expired" stays active.
+    """
     for heading in headings:
-        active = bool(re.search(r"\bactive\b|\b(?:not|never|no longer)\s+expired\b", heading, re.I))
-        expired = explicitly_expired(heading)
+        expired = explicitly_expired(heading) or bool(re.search(NEGATED_ACTIVE, heading, re.I))
+        remainder = re.sub(NEGATED_ACTIVE, "", heading, flags=re.I)
+        active = bool(re.search(r"\bactive\b|\b(?:not|never|no longer)\s+expired\b", remainder, re.I))
         if active != expired:
             return expired
     return False
@@ -1036,6 +1064,9 @@ def scrape_ign_bl4_codes(existing_codes_set):
             platform = section_platform(headings) or "universal"
             if node.name == "tr":
                 table = node.find_parent("table")
+                # Same rule as MentalMars: a specific code-column header is dedicated
+                # scope under neutral/broad sections; a named section still wins.
+                platform = table_platform(headings, table_headers(table))[0] or "universal"
                 fields = remap_dict_keys(dict(zip(table_headers(table), (
                     cell.get_text(" ", strip=True) for cell in content.find_all("td", recursive=False)))))
             rm = re.search(r"\(([^)]+)\)", text)

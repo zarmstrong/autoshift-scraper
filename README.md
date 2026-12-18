@@ -98,9 +98,16 @@ publication credentials are needed.
   generic rows for the same game/code. Production configuration has no figure indices.
   Broad headings covering all supported platforms remain generic; named specific
   headings provide the explicit classification, even under an all-platform article title.
-  When no enclosing section names a platform, a specific code-column header such as
-  `PC SHiFT Code` is likewise explicit scope, so a generic occurrence elsewhere cannot
-  add `universal`; broad all-platform headers stay generic.
+  When no enclosing section names a specific platform (neutral sections, a broad
+  all-platform article title, or no heading at all), a specific code-column header
+  such as `PC SHiFT Code` is likewise explicit, authoritative scope, so a generic
+  occurrence elsewhere cannot add `universal`; broad all-platform headers stay
+  generic. A named section still wins over a reused column header. MentalMars
+  tables and IGN table rows use this same rule, and IGN carries the header scope
+  through candidate merging into main, so an `Xbox SHiFT Code` column under a generic
+  `Expired SHiFT Codes` heading expires only Xbox. Polygon parses list items only
+  and has no column-header path. Heading-free tables without a specific header remain
+  non-authoritative, and custom legacy callers keep their positional fallback.
   Steam-only and Epic-only sections emit only their named storefront. An explicit
   store qualifier wins the generic PC word (`PC (Steam)` means Steam only); plain
   PC and Steam+Epic cover both stores. Recognized partial groups retain exactly
@@ -176,6 +183,9 @@ publication credentials are needed.
   un-expire a struck row or one in an expired section. MentalMars, IGN and Polygon
   use the nearest unambiguous Active/Expired/Not expired heading; mixed-status titles
   are neutral, and neutral year/cosmetic subheadings inherit their enclosing status.
+  Negated activity (`No Longer Active`, `Not Active`, `Inactive`) is expired status;
+  `Not expired` and pending wording (`Not Active Yet`, `Not Yet Active`) remain active,
+  because expiration is sticky and must not block a code before it launches.
 - Within applicable platform scopes, explicit expired sections/strikes (including
   MentalMars section headings), previous expired flags (including manual marks),
   and past unambiguous dates are not undone by active-list appearances or `Unknown`.
@@ -220,6 +230,11 @@ publication credentials are needed.
   Removal requires the exact game/code/platform **and archived/link lineage**, plus
   current positive rows establishing all approved replacement platforms. Changed
   fingerprints or current positive confirmation of an old platform preserve it.
+  An audited lineage is removed only while its catalog replacement is emitted for that
+  game/code in the same run: the catalog fact plus current replacement evidence adds
+  the replacement (including `universal`) to weak-universal projection targets beside
+  legitimate unrelated history. If that leaves an active universal over an expired
+  specific scope, the representability refusal described above applies.
   Confirmation is per-run evidence: version 2 stores no confirmation marker, and every
   catalog lineage's link is its game's only (MentalMars) source URL while archives are
   game/code-wide, so a confirmed record stays field-identical to its audited lineage.

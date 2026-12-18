@@ -1976,6 +1976,11 @@ def test_multiple_real_audited_fingerprints_survive_partial_then_repair_together
             retained = by_platform[lineage["platform"]]
             assert (retained["archived"], retained["link"]) == (lineage["archived"], lineage["link"])
     assert catalog_history_run(complete, history)[0]["codes"] == catalog_history_run(complete, baseline)[0]["codes"]
+    # Round 12 strengthening: the completed repair emits its catalog replacement
+    # beside the legitimate Xbox history; it never only deletes the audited lineages.
+    repaired = {entry["platform"] for entry in catalog_history_run(complete, history)[0]["codes"]}
+    assert repaired == set(group["replacement_platforms"]) | {"xbox"}
+    assert not repaired & {lineage["platform"] for lineage in old}
 
 
 @pytest.mark.parametrize("duplicate", [False, True])
@@ -2258,3 +2263,344 @@ def test_mentalmars_cell_excluded_descendants_contribute_no_reward_strike_or_sta
     control = observed("")
     assert control == [(A, "Golden Key", False)]
     assert observed(f"<{region}><s>Sidebar Skin</s> Expired</{region}>") == control
+
+
+# Review round 12: page-level offline main with caller-owned MentalMars articles
+# (heading-free or broad-titled) and titled supplements; every parser stays real.
+def article_source_main(monkeypatch, tmp_path, *, articles=None, primary="", ign="", polygon="",
+                        ign_title="Borderlands 4 SHiFT Codes", baseline=None):
+    articles = dict(articles or {})
+    articles.setdefault("Borderlands 4", "<article><h1>Borderlands 4 SHiFT Codes</h1>" + primary + "</article>")
+    pages = {page["sourceURL"]: mentalmars_document(
+        articles.get(page["game"], "<article><h1>" + page["game"] + " SHiFT Codes</h1></article>"), url=page["sourceURL"])
+        for page in scraper.webpages}
+    pages["https://www.polygon.com/borderlands-4-active-shift-codes-redeem/"] = supplement_page("polygon", polygon)
+    pages["https://www.ign.com/wikis/borderlands-4/Borderlands_4_SHiFT_Codes"] = supplement_page("ign", ign, title=ign_title)
+    pages["https://xsmashx88x.github.io/bl4shiftcodes/"] = "<script>const GOLD_KEYS_DATA = []; const SKINS_DATA = [];</script>"
+    seen = []
+    views = {}
+    generate = scraper.generateAutoshiftJSON
+
+    def fetch(url):
+        seen.append(url)
+        return SimpleNamespace(content=pages[url].encode(), text=pages[url], status_code=200, url=url)
+
+    def observe(*args, **kwargs):
+        views[args[2]] = generate(*args, **kwargs)
+        return views[args[2]]
+    with monkeypatch.context() as patch:
+        patch.setattr(scraper, "fetch_source_page", fetch)
+        patch.setattr(scraper, "generateAutoshiftJSON", observe)
+        patch.setattr(scraper.requests, "get", Mock(side_effect=AssertionError("network forbidden")))
+        patch.setattr(scraper, "Github", Mock(side_effect=AssertionError("publication forbidden")))
+        output = tmp_path / "codes.json"
+        output.write_text(json.dumps(baseline if baseline is not None else previous()))
+        patch.setattr(scraper, "SHIFTCODESJSONPATH", str(output))
+        scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+    assert len(seen) == len(set(seen)) == 9
+    return json.loads(output.read_text()), views
+
+
+def header_table(header, code=A, reward="Scoped Skin", heading="Permanent Codes"):
+    title = f"<h2>{heading}</h2>" if heading else ""
+    return (title + f"<table><tr><th>{header}</th><th>Reward</th></tr>"
+            f"<tr><td>{code}</td><td>{reward}</td></tr></table>")
+
+
+BROAD_TITLES = ["Borderlands 4 SHiFT Codes for PC, Xbox, and PlayStation",
+                "Borderlands 4 SHiFT Codes for All Platforms", "Borderlands 4 Universal SHiFT Codes"]
+SPECIFIC_HEADERS = [("PC SHiFT Code", "pc", {"steam", "epic"}), ("Xbox SHiFT Code", "xbox", {"xbox"}),
+                    ("Steam SHiFT Code", "steam", {"steam"})]
+
+
+# Review round 12 (finding 2): broad title context never suppresses a specific column header.
+@pytest.mark.parametrize("title", BROAD_TITLES)
+@pytest.mark.parametrize("header,scope,expected", SPECIFIC_HEADERS)
+def test_broad_article_title_does_not_suppress_specific_column_header(monkeypatch, tmp_path, title, header, scope, expected):
+    article = f"<article><h1>{title}</h1>" + header_table(header, reward="Header Skin") + "</article>"
+    response(monkeypatch, article, primary=True)
+    tables = scraper.scrape_codes(scraper.webpages[0])
+    assert [(source["platform"], source["platform_explicit"], source["platform_authoritative"]) for source in tables] == [
+        (scope, True, True)]
+    generic = f"<h2>Active Borderlands 4 SHiFT Codes</h2><ul><li>{A} (Generic Skin)</li></ul>"
+    prior = None
+    for run in range(2):
+        output, views = article_source_main(monkeypatch, tmp_path, articles={"Borderlands 4": article},
+                                            ign=generic, baseline=prior)
+        byplatform = {entry["platform"]: entry for entry in output[0]["codes"]}
+        assert set(byplatform) == expected
+        assert all(entry["reward"] == "Header Skin" and "mentalmars.com" in entry["link"] for entry in byplatform.values())
+        assert {entry["platform"] for entry in views[False][0]["codes"]} == expected
+        assert output[0]["meta"]["newcodecount"] == (1 if run == 0 else 0)
+        if prior is not None:
+            assert output[0]["codes"] == prior[0]["codes"]
+        prior = output
+
+
+@pytest.mark.parametrize("title", BROAD_TITLES)
+@pytest.mark.parametrize("header", ["SHiFT Code", "All Platforms SHiFT Code"])
+def test_broad_title_with_generic_or_broad_header_stays_universal_guard(monkeypatch, title, header):
+    response(monkeypatch, f"<article><h1>{title}</h1>" + header_table(header) + "</article>", primary=True)
+    tables = scraper.scrape_codes(scraper.webpages[0])
+    assert [(source["platform"], source["platform_explicit"], source["platform_authoritative"]) for source in tables] == [
+        ("universal", False, True)]
+
+
+@pytest.mark.parametrize("title", BROAD_TITLES)
+def test_named_section_under_broad_title_still_beats_reused_console_header_guard(monkeypatch, title):
+    title = title.replace("Borderlands 4", "Borderlands The Pre-Sequel")
+    response(monkeypatch, f"<article><h1>{title}</h1>" + header_table("PC SHiFT Code", heading="Xbox SHiFT Codes") + "</article>")
+    tables = scraper.scrape_codes(dict(game="Borderlands The Pre-Sequel", sourceURL="https://example.invalid"))
+    assert [(source["platform"], source["platform_explicit"]) for source in tables] == [("xbox", True)]
+
+
+# Review round 12 (finding 3): a heading-free specific column header is authoritative scope.
+@pytest.mark.parametrize("header,scope,expected", SPECIFIC_HEADERS)
+@pytest.mark.parametrize("generic", ["ign", "polygon"])
+def test_heading_free_specific_column_header_is_authoritative_through_main(monkeypatch, tmp_path, header, scope, expected, generic):
+    article = "<article>" + header_table(header, reward="Header Skin", heading=None) + "</article>"
+    response(monkeypatch, article, primary=True)
+    tables = scraper.scrape_codes(scraper.webpages[0])
+    assert [(source["platform"], source["platform_explicit"], source["platform_authoritative"]) for source in tables] == [
+        (scope, True, True)]
+    other = f"<h2 id='all-borderlands-4-shift-codes'>Active Borderlands 4 SHiFT Codes</h2><ul><li>{A} (Generic Skin)</li></ul>"
+    prior = None
+    for run in range(2):
+        output, views = article_source_main(monkeypatch, tmp_path, articles={"Borderlands 4": article},
+                                            baseline=prior, **{generic: other})
+        byplatform = {entry["platform"]: entry for entry in output[0]["codes"]}
+        assert set(byplatform) == expected
+        assert all(entry["reward"] == "Header Skin" and "mentalmars.com" in entry["link"] for entry in byplatform.values())
+        assert {entry["platform"] for entry in views[False][0]["codes"]} == expected
+        assert output[0]["meta"]["newcodecount"] == (1 if run == 0 else 0)
+        if prior is not None:
+            assert output[0]["codes"] == prior[0]["codes"]
+        prior = output
+
+
+@pytest.mark.parametrize("header", ["SHiFT Code", "All Platforms SHiFT Code"])
+def test_heading_free_generic_header_stays_non_authoritative_guard(monkeypatch, header):
+    response(monkeypatch, "<article>" + header_table(header, heading=None) + "</article>", primary=True)
+    tables = scraper.scrape_codes(scraper.webpages[0])
+    assert [(source["platform"], source["platform_explicit"], source["platform_authoritative"]) for source in tables] == [
+        ("universal", False, False)]
+
+
+def test_heading_free_specific_header_keeps_legacy_callers_compatible_guard(monkeypatch):
+    response(monkeypatch, header_table("PC SHiFT Code", heading=None) + header_table("SHiFT Code", B, heading=None))
+    tables = scraper.scrape_codes(dict(game="Borderlands 4", sourceURL="https://example.invalid",
+                                      platform_ordered_tables=["xbox", "Playstation"]))
+    # Header scope is dedicated; only the header-neutral table uses the positional fallback.
+    assert [(source["platform"], source["platform_authoritative"]) for source in tables] == [
+        ("pc", True), ("Playstation", False)]
+
+
+# Review round 12 (finding 1): IGN code-column scope survives candidate merge into main.
+IGN_TITLES = ["Borderlands 4 SHiFT Codes", "Borderlands 4 SHiFT Codes for All Platforms"]
+
+
+@pytest.mark.parametrize("title", IGN_TITLES)
+@pytest.mark.parametrize("header,scope,blocked", [("Xbox SHiFT Code", "xbox", {"xbox"}),
+                                                  ("PlayStation SHiFT Code", "Playstation", {"Playstation"}),
+                                                  ("Steam SHiFT Code", "steam", {"steam"})])
+def test_ign_expired_section_column_scope_never_expires_other_platforms(monkeypatch, tmp_path, title, header, scope, blocked):
+    ign = header_table(header, reward="Scoped Skin", heading="Expired SHiFT Codes")
+    response(monkeypatch, supplement_page("ign", ign, title=title))
+    assert scraper.scrape_ign_bl4_codes(set()) == [
+        dict(code=A, reward="Scoped Skin", expires="Unknown", expired=True, platform=scope)]
+    primary = scope_section("PC SHiFT Codes", "PC Skin", kind="tr")
+    output, views = article_source_main(monkeypatch, tmp_path, primary=primary, ign=ign, ign_title=title)
+    byplatform = {entry["platform"]: entry for entry in output[0]["codes"]}
+    assert set(byplatform) == {"steam", "epic"} | blocked
+    assert {platform for platform, entry in byplatform.items() if entry["expired"]} == blocked
+    assert all(byplatform[platform]["reward"] == "PC Skin" and "mentalmars.com" in byplatform[platform]["link"]
+               for platform in {"steam", "epic"} - blocked)
+    assert {entry["platform"] for entry in views[False][0]["codes"]} == {"steam", "epic"} - blocked
+    alone, _ = article_source_main(monkeypatch, tmp_path, ign=ign, ign_title=title)
+    assert [(entry["platform"], entry["expired"]) for entry in alone[0]["codes"]] == [(platform, True) for platform in sorted(
+        blocked, key=("steam", "epic", "xbox", "Playstation").index)]
+
+
+@pytest.mark.parametrize("title", IGN_TITLES)
+def test_ign_active_pc_column_scope_is_not_broadened_by_generic_occurrence(monkeypatch, tmp_path, title):
+    ign = (header_table("PC SHiFT Code", reward="PC Skin", heading="Active SHiFT Codes")
+           + f"<h2>Other SHiFT Codes</h2><ul><li>{A} (Generic Skin)</li></ul>")
+    output, views = article_source_main(monkeypatch, tmp_path, ign=ign, ign_title=title)
+    assert {(entry["platform"], entry["reward"], entry["expired"]) for entry in output[0]["codes"]} == {
+        ("steam", "PC Skin", False), ("epic", "PC Skin", False)}
+
+
+@pytest.mark.parametrize("header", ["SHiFT Code", "All Platforms SHiFT Code"])
+def test_ign_generic_or_broad_column_header_stays_universal_guard(monkeypatch, tmp_path, header):
+    ign = header_table(header, reward="Generic Skin", heading="Expired SHiFT Codes")
+    response(monkeypatch, supplement_page("ign", ign))
+    assert scraper.scrape_ign_bl4_codes(set()) == [dict(code=A, reward="Generic Skin", expires="Unknown", expired=True)]
+
+
+def test_ign_named_section_still_beats_reused_column_header_guard(monkeypatch):
+    response(monkeypatch, supplement_page("ign", header_table("PC SHiFT Code", heading="Expired Xbox SHiFT Codes")))
+    assert scraper.scrape_ign_bl4_codes(set()) == [
+        dict(code=A, reward="Scoped Skin", expires="Unknown", expired=True, platform="xbox")]
+
+
+# Review round 12 (finding 4): an approved repair removes audited lineages only
+# while emitting the catalog replacement for the same game/code in the same run.
+REPLACEMENT_CASES = {
+    # replacement class / invalid scope: (heading establishing the replacement, legitimate unrelated history)
+    ("steam+epic", "xbox"): ("PC SHiFT Codes", "Playstation"),
+    ("Playstation", "universal"): ("PlayStation SHiFT Codes", "xbox"),
+    ("xbox", "Playstation"): ("Xbox SHiFT Codes", "steam"),
+    ("universal", "steam+epic"): ("Permanent Codes", "xbox"),
+    ("universal", "Playstation"): ("Permanent Codes", "xbox"),
+}
+
+
+def replacement_group(replacement, invalid):
+    facts = json.loads((Path(scraper.__file__).parent / "audit-platform-repairs.json").read_text())
+    atoms = lambda label: set(label.split("+"))
+    return next(group for group in facts["repairs"] if set(group["replacement_platforms"]) == atoms(replacement)
+                and {lineage["platform"] for lineage in group["invalid_history"]} == atoms(invalid))
+
+
+def replacement_tables(monkeypatch, group, heading, reward="Current Skin"):
+    page = next(page for page in scraper.webpages if page["game"] == group["game"])
+    html = f"<article><h1>{group['game']} SHiFT Codes</h1>" + header_table("SHiFT Code", group["code"], reward, heading) + "</article>"
+    response(monkeypatch, mentalmars_document(html, url=page["sourceURL"]))
+    return [scraper.scrape_codes(page)]
+
+
+@pytest.mark.parametrize("case", list(REPLACEMENT_CASES), ids=lambda case: "->".join(reversed(case)))
+@pytest.mark.parametrize("with_legitimate", [False, True])
+def test_audited_lineage_is_removed_only_with_catalog_replacement_emitted(monkeypatch, case, with_legitimate):
+    group, old = catalog_lineage_fixture(replacement_group(*case)["code"])
+    heading, legit_platform = REPLACEMENT_CASES[case]
+    legit = dict(old[0], platform=legit_platform, archived="2000-01-01T00:00:00Z",
+                 link="https://example.invalid/legitimate-history")
+    baseline = previous(*old, *([legit] if with_legitimate else []))
+    snapshot = copy.deepcopy(baseline)
+    tables = replacement_tables(monkeypatch, group, heading)
+    output = catalog_history_run(tables, baseline)
+    emitted = {entry["platform"] for entry in output[0]["codes"]}
+    replacement = set(scraper.expanded_platforms(tuple(group["replacement_platforms"])))
+    assert emitted == replacement | ({legit_platform} if with_legitimate else set())
+    if any(lineage["platform"] not in emitted for lineage in group["invalid_history"]):
+        assert replacement <= emitted  # Never a catalog deletion without its replacement.
+    earliest = legit["archived"] if with_legitimate else old[0]["archived"]
+    assert all(entry["archived"] == earliest for entry in output[0]["codes"])
+    assert output[0]["meta"]["newcodecount"] == 0
+    repeat = catalog_history_run(tables, output)
+    assert repeat[0]["codes"] == output[0]["codes"]
+    assert repeat[0]["meta"]["newcodecount"] == 0
+    assert baseline == snapshot
+
+
+@pytest.mark.parametrize("case", [case for case in REPLACEMENT_CASES if case[0] == "universal"],
+                         ids=lambda case: "->".join(reversed(case)))
+def test_universal_replacement_over_expired_legitimate_scope_fails_closed(monkeypatch, case):
+    group, old = catalog_lineage_fixture(replacement_group(*case)["code"])
+    legit = dict(old[0], platform="xbox", archived="2000-01-01T00:00:00Z", link="https://example.invalid/legitimate-history",
+                 expires="2001-01-01", expired=True)
+    tables = replacement_tables(monkeypatch, group, "Permanent Codes")
+    for include_expired in (True, False):
+        with pytest.raises(RuntimeError, match="Manual review required"):
+            scraper.generateAutoshiftJSON(tables, previous(*old, legit), include_expired)
+
+
+@pytest.mark.parametrize("case", [case for case in REPLACEMENT_CASES if case[0] != "universal"],
+                         ids=lambda case: "->".join(reversed(case)))
+def test_named_replacement_with_expired_legitimate_scope_stays_scoped_guard(monkeypatch, case):
+    group, old = catalog_lineage_fixture(replacement_group(*case)["code"])
+    heading, legit_platform = REPLACEMENT_CASES[case]
+    legit = dict(old[0], platform=legit_platform, archived="2000-01-01T00:00:00Z",
+                 link="https://example.invalid/legitimate-history", expires="2001-01-01", expired=True)
+    output = catalog_history_run(replacement_tables(monkeypatch, group, heading), previous(*old, legit))
+    replacement = set(scraper.expanded_platforms(tuple(group["replacement_platforms"])))
+    assert {entry["platform"]: entry["expired"] for entry in output[0]["codes"]} == {
+        **{platform: False for platform in replacement}, legit_platform: True}
+
+
+def test_universal_catalog_repair_emits_replacement_through_main(monkeypatch, tmp_path):
+    group, old = catalog_lineage_fixture("5J5TT-55W5Z-TJ6TS-TJT3B-KJ9FX")
+    assert (group["replacement_platforms"], sorted(lineage["platform"] for lineage in group["invalid_history"])) == (
+        ["universal"], ["epic", "steam"])
+    legit = dict(old[0], platform="xbox", archived="2000-01-01T00:00:00Z", link="https://example.invalid/legitimate-history")
+    article = ("<article><h1>Borderlands 2 SHiFT Codes</h1>"
+               + header_table("SHiFT Code", group["code"], "5 Golden Keys", "Permanent Codes") + "</article>")
+    prior = previous(*old, legit)
+    for run in range(2):
+        output, views = article_source_main(monkeypatch, tmp_path, articles={"Borderlands 2": article}, baseline=prior)
+        rows = {entry["platform"]: entry for entry in output[0]["codes"] if entry["code"] == group["code"]}
+        assert set(rows) == {"xbox", "universal"}
+        assert rows["universal"]["reward"] == "5 Golden Keys" and not rows["universal"]["expired"]
+        assert rows["universal"]["archived"] == legit["archived"]
+        assert {entry["platform"] for entry in views[False][0]["codes"] if entry["code"] == group["code"]} == {"universal", "xbox"}
+        assert output[0]["meta"]["newcodecount"] == 0
+        if run:
+            assert output[0]["codes"] == prior[0]["codes"]
+        prior = output
+
+
+# Review round 12 (finding 5): negated "active" section status is expired evidence.
+@pytest.mark.parametrize("parser", ["mentalmars", "ign", "polygon"])
+@pytest.mark.parametrize("parent,child,expected", [
+    ("SHiFT Codes", "No Longer Active Codes", True),
+    ("SHiFT Codes", "Not Active Codes", True),
+    ("No Longer Active SHiFT Codes", "Cosmetic Codes", True),
+    ("Active SHiFT Codes", "Not Active Codes", True),
+    ("No Longer Active SHiFT Codes", "Active Codes", False),
+    ("Not Active SHiFT Codes", "Not expired Codes", False),
+    ("Active and No Longer Active SHiFT Codes", "Cosmetic Codes", False),
+    ("Expired SHiFT Codes", "Not expired Codes", False)])
+def test_negated_active_section_status_is_expired_across_parsers(monkeypatch, parser, parent, child, expected):
+    rows = parse_status_article(monkeypatch, parser, f"""<article>
+    <h1>Borderlands 4 {parent}</h1><h2>{child}</h2><h3>Bonus Cosmetics</h3>
+    <table><tr><th>SHiFT Code</th><th>Reward</th></tr><tr><td>{A}</td><td>Skin</td></tr></table>
+    <ul><li>{B} (Skin)</li></ul></article>""")
+    assert rows
+    assert all(entry["expired"] is expected for entry in rows)
+
+
+def test_mentalmars_inactive_section_is_expired(monkeypatch):
+    rows = parse_status_article(monkeypatch, "mentalmars", f"""<article><h1>Borderlands 4</h1>
+    <h2>Inactive SHiFT Codes</h2><table><tr><th>SHiFT Code</th><th>Reward</th></tr>
+    <tr><td>{A}</td><td>Skin</td></tr></table></article>""")
+    assert [(entry["code"], entry["expired"]) for entry in rows] == [(A, True)]
+
+
+@pytest.mark.parametrize("heading", ["Active SHiFT Codes", "Not expired SHiFT Codes", "Active and Expired SHiFT Codes",
+                                     "Active and Inactive SHiFT Codes", "Cosmetic Codes"])
+def test_active_not_expired_and_mixed_status_headings_stay_non_expired_guard(heading):
+    assert scraper.section_is_expired([heading]) is False
+
+
+@pytest.mark.parametrize("source", ["ign", "polygon"])
+@pytest.mark.parametrize("heading", ["No Longer Active SHiFT Codes", "Not Active SHiFT Codes"])
+def test_previously_active_code_in_negated_active_section_leaves_active_view(monkeypatch, tmp_path, source, heading):
+    body = (f"<h2 id='all-borderlands-4-shift-codes'>Active Borderlands 4 SHiFT Codes</h2><ul><li>{B} (Active Skin)</li></ul>"
+            f"<h2>{heading}</h2><ul><li>{A} (Old Skin)</li></ul>")
+    history = previous(dict(row(), type="shift", game="Borderlands 4", platform="universal",
+                            archived="2020-01-01T00:00:00Z", link="history"))
+    output, views = secondary_main_views(monkeypatch, tmp_path, history, source, body)
+    assert {entry["code"]: entry["expired"] for entry in output[0]["codes"]} == {A: True, B: False}
+    assert {entry["code"] for entry in views[False][0]["codes"]} == {B}
+    warm, views = secondary_main_views(monkeypatch, tmp_path, output, source, body)
+    assert warm[0]["codes"] == output[0]["codes"] and warm[0]["meta"]["newcodecount"] == 0
+    assert {entry["code"] for entry in views[False][0]["codes"]} == {B}
+
+
+@pytest.mark.parametrize("source", ["ign", "polygon"])
+@pytest.mark.parametrize("label", ["Inactive SHiFT Codes", "Inactive Borderlands 4 SHiFT Codes"])
+def test_supplement_inactive_heading_is_an_accepted_expired_section(monkeypatch, source, label):
+    """Round 12 sibling: section status treats Inactive as expired, so the grammar must admit it."""
+    response(monkeypatch, f"""<h2 id="all-borderlands-4-shift-codes">Active SHiFT Codes</h2>
+    <ul><li>{B} (Skin)</li></ul><h2>{label}</h2><ul><li>{A} (Key)</li></ul>""", source=source)
+    codes = getattr(scraper, f"scrape_{source}_bl4_codes")(set())
+    assert {(c["code"], c["expired"]) for c in codes} == {(B, False), (A, True)}
+
+
+@pytest.mark.parametrize("heading,expired", [
+    ("Not Active Yet", False), ("Not Yet Active SHiFT Codes", False), ("Upcoming Codes (Not Active Yet)", False),
+    ("No Longer Active SHiFT Codes", True), ("Inactive Codes", True)])
+def test_upcoming_not_yet_active_heading_is_not_expired(heading, expired):
+    """Expiration is sticky, so pending codes must not be expired by 'not active yet' wording."""
+    assert scraper.section_is_expired([heading]) is expired
