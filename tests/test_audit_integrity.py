@@ -2872,3 +2872,210 @@ def test_round14_non_sharing_permission_error_is_not_retried(monkeypatch, tmp_pa
     with pytest.raises(PermissionError):
         scraper.main(SimpleNamespace(user=None, repo=None, token=None))
     assert len(attempts) == 1 and output.read_bytes() == original
+
+
+@pytest.mark.parametrize("value,expired", [
+    ("Not expired", False), ("Not yet expired", False), ("Active", False), ("Upcoming", False),
+    ("No", False), ("", False), ("Yes", True), ("Expired", True), ("No longer active", True)])
+def test_round15_ign_status_cell_wording_is_interpreted_not_truthy(monkeypatch, value, expired):
+    response(monkeypatch, f"""<h2>Active SHiFT Codes</h2><table>
+    <tr><th>SHiFT Code</th><th>Reward</th><th>Expired</th></tr>
+    <tr><td>{A}</td><td>Key</td><td>{value}</td></tr></table>""", source="ign")
+    codes = scraper.scrape_ign_bl4_codes(set())
+    assert [(c["code"], c["expired"]) for c in codes] == [(A, expired)]
+
+
+@pytest.mark.parametrize("value,expired", [("Not expired", False), ("Yes", True), ("No", False)])
+def test_round15_mentalmars_status_cell_wording_is_interpreted_not_truthy(monkeypatch, value, expired):
+    response(monkeypatch, "<article><h1>Borderlands 4 SHiFT Codes</h1><table>"
+             "<tr><th>SHiFT Code</th><th>Reward</th><th>Expired</th></tr>"
+             f"<tr><td>{A}</td><td>Key</td><td>{value}</td></tr></table></article>", primary=True)
+    rows = [entry for source in scraper.scrape_codes(scraper.webpages[0]) for entry in source["codes"]]
+    assert [(r["code"], r["expired"]) for r in rows] == [(A, expired)]
+
+
+@pytest.mark.parametrize("include_expired", [True, False])
+def test_round15_expired_current_pc_evidence_is_not_resurrected_by_legacy_pc_history(include_expired):
+    baseline = previous(dict(row(), type="shift", game="Borderlands 4", platform="pc",
+                             archived="2024-01-01 00:00:00", link="https://example.invalid/old"))
+    tables = [[table([dict(row(), expired=True)], "pc", platform_authoritative=True, platform_explicit=True)]]
+    inclusive = scraper.generateAutoshiftJSON(tables, baseline, True)
+    output = scraper.generateAutoshiftJSON(tables, baseline, include_expired)
+    scraper.carry_forward_previous_codes(output, baseline, include_expired,
+        platform_mappings=scraper.authoritative_platforms(tables),
+        confirmed_platforms=scraper.current_named_platforms(tables), current_records=inclusive[0]["codes"])
+    assert not [entry for entry in output[0]["codes"] if not entry["expired"]]
+    # Owner Q3: legacy "pc" history is preserved, but carries the current expiry.
+    assert ("pc" in {entry["platform"] for entry in output[0]["codes"]}) is include_expired
+
+
+def test_round15_polygon_code_section_without_legacy_anchor_is_still_discovered(monkeypatch):
+    body = f"""<h2 id='active-bl4-codes'>All Active Borderlands 4 SHiFT Codes</h2>
+    <ul><li>{A} (Key)</li></ul><h2>Comments</h2><ul><li>{B} (Comment)</li></ul>"""
+    codes = bounded_supplement(monkeypatch, "polygon", body)
+    assert [(c["code"], c["expired"]) for c in codes] == [(A, False)]
+
+
+def test_round15_polygon_without_any_code_section_warns(monkeypatch, caplog):
+    body = f"<h2 id='how-to-redeem'>How to redeem</h2><ul><li>{A} (Example)</li></ul>"
+    with caplog.at_level("WARNING"):
+        codes = bounded_supplement(monkeypatch, "polygon", body)
+    assert codes == []
+    assert any("polygon" in r.getMessage().lower() and "section" in r.getMessage().lower() for r in caplog.records)
+
+
+@pytest.mark.parametrize("value", ["Not yet", "No.", "Nope", "Never", "Unknown", "N/A", "-", "TBD", "???", "Active"])
+def test_round15_gate_negative_pending_or_placeholder_status_cells_are_not_expired(monkeypatch, value):
+    response(monkeypatch, f"""<h2>Active SHiFT Codes</h2><table>
+    <tr><th>SHiFT Code</th><th>Reward</th><th>Expired?</th></tr>
+    <tr><td>{A}</td><td>Key</td><td>{value}</td></tr></table>""", source="ign")
+    assert [(c["code"], c["expired"]) for c in scraper.scrape_ign_bl4_codes(set())] == [(A, False)]
+    assert scraper.status_cell_expired(value) is False
+
+
+@pytest.mark.parametrize("value", ["Yes", "Y", "x", "Yes!", "yes \u2713", "\u2713", "Expired", "Expired 2025-01-01", "No longer active"])
+def test_round15_gate_positive_status_cells_are_expired(value):
+    assert scraper.status_cell_expired(value) is True
+
+
+def _legacy_pc_history(*extra):
+    pc = dict(row(), type="shift", game="Borderlands 4", platform="pc", archived="2024-01-01 00:00:00",
+              link="https://example.invalid/old")
+    return previous(pc, *extra)
+
+
+@pytest.mark.parametrize("current_steam", [False, True])
+def test_round15_gate_main_active_view_uses_only_this_runs_generated_records(monkeypatch, tmp_path, current_steam):
+    """Carried history is not current evidence: both views must agree on a legacy pc row."""
+    history = _legacy_pc_history(
+        dict(row(), type="shift", game="Borderlands 4", platform="steam", expired=not current_steam,
+             archived="2024-01-01 00:00:00", link="https://example.invalid/old"),
+        dict(row(), type="shift", game="Borderlands 4", platform="epic", expired=True,
+             archived="2024-01-01 00:00:00", link="https://example.invalid/old"))
+    primary = [table([row()], "steam", platform_authoritative=True, platform_explicit=True)] if current_steam else []
+    calls = []
+    real = scraper.carry_forward_previous_codes
+    def spy(autoshift, previous_codes, include_expired, **kwargs):
+        result = real(autoshift, previous_codes, include_expired, **kwargs)
+        calls.append((include_expired, copy.deepcopy(autoshift[0]["codes"]), kwargs.get("current_records")))
+        return result
+    monkeypatch.setattr(scraper, "carry_forward_previous_codes", spy)
+    isolated_main(monkeypatch, tmp_path, history, primary)
+    (_, inclusive, _), (_, active, current) = calls
+    generated = {(e["platform"], e["expired"]) for e in current}
+    assert ("pc", False) not in generated  # carried history never counts as this run's records
+    active_pc = [e for e in inclusive if e["platform"] == "pc" and not e["expired"]]
+    assert bool(active_pc) == bool([e for e in active if e["platform"] == "pc"])
+
+
+@pytest.mark.parametrize("source", ["ign", "mentalmars"])
+@pytest.mark.parametrize("value", ["Not yet - expires Jan 5, 2027", "No (expires Dec 31, 2026)", "Never (Sept 11)",
+                                   "Pending (Dec 31)", "Unknown (Mar 3)", "Valid until Dec 31, 2026", "2027-01-05"])
+def test_round15_gate2_dates_in_non_answers_do_not_expire(monkeypatch, source, value):
+    table_html = ("<table><tr><th>SHiFT Code</th><th>Reward</th><th>Expired?</th></tr>"
+                  f"<tr><td>{A}</td><td>Key</td><td>{value}</td></tr></table>")
+    if source == "ign":
+        response(monkeypatch, "<h2>Active SHiFT Codes</h2>" + table_html, source="ign")
+        rows = scraper.scrape_ign_bl4_codes(set())
+    else:
+        response(monkeypatch, "<article><h1>Borderlands 4 SHiFT Codes</h1>" + table_html + "</article>", primary=True)
+        rows = [entry for t in scraper.scrape_codes(scraper.webpages[0]) for entry in t["codes"]]
+    assert [(r["code"], r["expired"]) for r in rows] == [(A, False)]
+
+
+@pytest.mark.parametrize("include_expired", [True, False])
+def test_round15_gate2_current_reward_beats_history_on_covered_alias_row(include_expired):
+    baseline = previous(dict(row(), type="shift", game="Borderlands 4", platform="pc", reward="Golden Key",
+                             archived="2024-01-01 00:00:00", link="https://example.invalid/old"))
+    tables = [[table([dict(row(), reward="3 Golden Keys")], "pc", platform_authoritative=True, platform_explicit=True)]]
+    generated = scraper.generateAutoshiftJSON(tables, baseline, True)
+    current = list(generated[0]["codes"])
+    output = scraper.generateAutoshiftJSON(tables, baseline, include_expired)
+    scraper.carry_forward_previous_codes(output, baseline, include_expired,
+        platform_mappings=scraper.authoritative_platforms(tables),
+        confirmed_platforms=scraper.current_named_platforms(tables), current_records=current)
+    assert {e["platform"]: e["reward"] for e in output[0]["codes"]} == {
+        "steam": "3 Golden Keys", "epic": "3 Golden Keys", "pc": "3 Golden Keys"}
+
+
+@pytest.mark.parametrize("source", ["ign", "mentalmars"])
+@pytest.mark.parametrize("value", ["Not active until Jan 5, 2027", "Inactive until Jan 5, 2027", "Hasn't expired",
+                                   "Isn\u2019t expired", "Has not expired", "Expired: No", "Expired - No", "Expired?"])
+def test_round15_gate3_status_cell_non_answers_never_expire(monkeypatch, source, value):
+    table_html = ("<table><tr><th>SHiFT Code</th><th>Reward</th><th>Expired?</th></tr>"
+                  f"<tr><td>{A}</td><td>Key</td><td>{value}</td></tr></table>")
+    if source == "ign":
+        response(monkeypatch, "<h2>Active SHiFT Codes</h2>" + table_html, source="ign")
+        rows = scraper.scrape_ign_bl4_codes(set())
+    else:
+        response(monkeypatch, "<article><h1>Borderlands 4 SHiFT Codes</h1>" + table_html + "</article>", primary=True)
+        rows = [entry for t in scraper.scrape_codes(scraper.webpages[0]) for entry in t["codes"]]
+    assert [(r["code"], r["expired"]) for r in rows] == [(A, False)]
+
+
+@pytest.mark.parametrize("value", ["Expired: Yes", "Expired on Jan 5, 2026", "Expired 2025-01-01", "Inactive", "YES"])
+def test_round15_gate3_whitelisted_positive_status_cells_expire(value):
+    assert scraper.status_cell_expired(value) is True
+
+
+@pytest.mark.parametrize("text", ["Hasn't expired yet", "Isn't expired", "Has not expired"])
+def test_round15_gate3_contracted_negatives_are_not_expired_text(text):
+    assert scraper.explicitly_expired(text) is False
+
+
+@pytest.mark.parametrize("note", ["Not expired", "Not yet expired", "No longer expired", "Not expired as of Dec 1"])
+def test_round15_gate4_ign_status_cell_excluded_by_position_not_substring(monkeypatch, note):
+    response(monkeypatch, f"""<h2>Active SHiFT Codes</h2><table>
+    <tr><th>SHiFT Code</th><th>Reward</th><th>Expired?</th><th>Notes</th></tr>
+    <tr><td>{A}</td><td>Key</td><td>No</td><td>{note}</td></tr></table>""", source="ign")
+    assert [(c["code"], c["expired"]) for c in scraper.scrape_ign_bl4_codes(set())] == [(A, False)]
+
+
+@pytest.mark.parametrize("value", ["Expired no, valid until Jan 5, 2027", "Expired not until Jan 5, 2027",
+                                   "Expired No 2027-01-05", "Expired in 5 days", "Expired unknown 2027",
+                                   "Expired soon - Jan 5, 2027"])
+def test_round15_gate4_expired_tail_must_be_an_actual_date(value):
+    assert scraper.status_cell_expired(value) is False
+
+
+@pytest.mark.parametrize("value", ["Expired 2025-01-01", "Expired on Jan 5, 2026", "Expired 01/05/2026",
+                                   "Expired Sept 11", "Expired 5th Jan 2026", "Expired on 2025-01-01 12:00"])
+def test_round15_gate4_expired_with_real_dates_still_expire(value):
+    assert scraper.status_cell_expired(value) is True
+
+
+@pytest.mark.parametrize("value", ["Expired maybe 5", "Expired maybe 12", "Expired 5 decades", "Expired mayday 3"])
+def test_round15_gate5_month_prefixed_words_are_not_dates(value):
+    assert scraper.status_cell_expired(value) is False
+
+
+@pytest.mark.parametrize("value", ["Expired: 2025-01-05", "Expired 2025/01/05", "Expired 2025-01-01T12:00:00Z",
+                                   "Expired 2025-01-01T12:00:00+00:00", "Expired January 5, 2026", "Expired Sept. 11"])
+def test_round15_gate5_more_real_date_forms_expire(value):
+    assert scraper.status_cell_expired(value) is True
+
+
+@pytest.mark.parametrize("phrase", ["haven't expired yet", "aren't expired", "wasn't expired", "weren\u2019t expired",
+                                    "have not expired", "had not expired"])
+def test_round15_gate5_all_contracted_negatives_are_not_expired(monkeypatch, phrase):
+    assert scraper.explicitly_expired(phrase) is False
+    response(monkeypatch, f"""<h2 id="all-borderlands-4-shift-codes">Active SHiFT Codes</h2>
+    <ul><li>{A} (Key) - {phrase}</li></ul>""", source="polygon")
+    assert [(c["code"], c["expired"]) for c in scraper.scrape_polygon_bl4_codes(set())] == [(A, False)]
+
+
+@pytest.mark.parametrize("status,expired", [("Expired: No", False), ("Yes", True)])
+def test_round15_gate5_row_header_th_does_not_shift_ign_columns(monkeypatch, status, expired):
+    response(monkeypatch, f"""<h2>Active SHiFT Codes</h2><table>
+    <tr><th>SHiFT Code</th><th>Reward</th><th>Expired?</th><th>Notes</th></tr>
+    <tr><th scope="row">{A}</th><td>Key</td><td>{status}</td><td>Works on all platforms</td></tr></table>""", source="ign")
+    assert [(c["code"], c["reward"], c["expired"]) for c in scraper.scrape_ign_bl4_codes(set())] == [(A, "Key", expired)]
+
+
+@pytest.mark.parametrize("status,expired", [("No", False), ("Yes", True)])
+def test_round15_gate5_row_header_th_does_not_shift_mentalmars_columns(monkeypatch, status, expired):
+    response(monkeypatch, "<article><h1>Borderlands 4 SHiFT Codes</h1><table>"
+             "<tr><th>SHiFT Code</th><th>Reward</th><th>Expired</th></tr>"
+             f"<tr><th scope='row'>{A}</th><td>Key</td><td>{status}</td></tr></table></article>", primary=True)
+    rows = [entry for t in scraper.scrape_codes(scraper.webpages[0]) for entry in t["codes"]]
+    assert [(r["code"], r["reward"], r["expired"]) for r in rows] == [(A, "Key", expired)]

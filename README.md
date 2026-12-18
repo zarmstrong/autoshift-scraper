@@ -171,7 +171,8 @@ publication credentials are needed.
   IGN table row or MentalMars table row contribute no codes, rewards, strikes or
   status text (parsed from a copy; the shared document is not modified).
   Discovery is positively bounded: Polygon uses its anchored code section inside
-  the main article body; IGN uses code-list sections in the guide's `.wiki-html`
+  the main article body (or, if that anchor changes, the first positively worded BL4
+  code-list `h2` in the same body; finding none logs a WARNING); IGN uses code-list sections in the guide's `.wiki-html`
   content. Unrelated peer/nested headings close a section rather than inheriting
   the article title. Comments, redemption examples, related cards, navigation and
   sidebars are not code sources; explicit foreign-game headings/rows are rejected.
@@ -180,7 +181,16 @@ publication credentials are needed.
   fallback, and do not cause additional requests.
 - MentalMars and IGN explicit expiration-status columns are combined with strikes and
   section status, never overwritten by an unstruck row; an explicit `No` does not
-  un-expire a struck row or one in an expired section. MentalMars, IGN and Polygon
+  un-expire a struck row or one in an expired section. Status cells are matched against a closed whitelist of
+  complete answers: `Yes`/`Y`/`X`/check marks, `Expired` (optionally `: Yes`, `on <date>`
+  or a real ISO, numeric or month-name date), `No longer active` and `Inactive` expire a row; any other cell text
+  (`No`, `Never`, `Hasn't expired`, `Expired: No`, `Not active until Jan 5`, `Valid
+  until ...`, `Unknown`, `N/A`, `-`) is not expiry evidence. When a status column
+  exists, its cell is not also scanned as free row text. A legacy `pc` (or other group) history row is
+  preserved, and when this run generated records for all of its storefronts their
+  current expiration/reward evidence applies to it (current evidence ranks ahead of
+  history, as everywhere else) (carried-forward history is never
+  treated as current evidence), so it cannot keep an expired code active. MentalMars, IGN and Polygon
   use the nearest unambiguous Active/Expired/Not expired heading; mixed-status titles
   are neutral, and neutral year/cosmetic subheadings inherit their enclosing status.
   Negated activity (`No Longer Active`, `Not Active`, `Inactive`) is expired status;
@@ -202,9 +212,10 @@ publication credentials are needed.
   preserving legitimate history leaves an active universal overlapping a blocked
   specific platform, the run refuses with a manual-review error rather than erasing
   history, reactivating a blocked platform or inventing exception-platform names.
-  The active-only carry-forward receives this run's inclusive merged records so an
-  older active row cannot resurrect a newly expired scope. Direct callers combining
-  the two views should likewise pass the inclusive rows as `current_records`.
+  The active-only carry-forward receives this run's inclusive generated records
+  (before any carry-forward) so an older active row cannot resurrect a newly expired scope. Direct callers combining
+  the two views should likewise pass the inclusive generated rows (captured before
+  carry-forward) as `current_records`.
 - Full English dates containing a year and ISO dates/timestamps are evaluated.
   Date-only values expire at the end of that UTC day; offset-free timestamps use UTC.
   `Sept 11`, `???` and `Dec 15, 2026 ?` remain ambiguous; no year/date is invented.

@@ -99,13 +99,11 @@ def cleanse_codes(codes):
         else:
             clean_code.update({"expires": "Unknown"})
 
-        # Mark expired as expired
+        # Mark expired as expired. Status cells are interpreted, not truthy: only
+        # positive evidence expires a row (see status_cell_expired); unrecognised
+        # text is not evidence, since expiration is sticky.
         if "expired" in clean_code:
-            val = clean_code.get("expired")
-            # treat any value that is not exactly False, "false", "no", "0", or "" (case-insensitive) as True
-            clean_code.update(
-                {"expired": str(val).strip().lower() not in ["false", "no", "0", ""]}
-            )
+            clean_code.update({"expired": status_cell_expired(clean_code.get("expired"))})
         else:
             clean_code.update({"expired": False})
 
@@ -355,8 +353,10 @@ def scrape_codes(webpage):
                 continue
             # Same ownership rule as IGN/Polygon items: excluded descendants
             # (aside/nav/footer/nested article) contribute no text, reward or strike.
+            # Body cells are th+td, the same cell set table_headers() indexes, so a
+            # row-header <th> cannot shift columns.
             content = list_item_own_content(tr)
-            cells = content.find_all("td", recursive=False)
+            cells = content.find_all(["th", "td"], recursive=False)
             parsed = {header: (cell.get_text("", strip=False).strip()
                                if "code" in remap_dict_keys({header: None})
                                else cell.get_text(" ", strip=True))
@@ -730,6 +730,14 @@ def carry_forward_previous_codes(autoshift, previous_codes, include_expired, *, 
         # sibling in the active-only view. This is per-run evidence, not inventory.
         seen.update((entry.get("game"), canonical_code(entry.get("code")), entry.get("platform"))
                     for entry in current_records if entry.get("expired"))
+    # Legacy alias/group history (e.g. "pc") is preserved (Q3), but when this run
+    # emitted all of its atomic scopes (steam+epic) their current evidence applies
+    # to it too; otherwise an old active "pc" row would sit beside current expired
+    # steam/epic and resurrect the code.
+    covered = {}
+    for game, code, platform in seen:
+        covered.setdefault((game, code), set()).update(expanded_platforms(platform))
+    current_atoms = list(autoshift[0]["codes"]) + list(current_records or [])
     groups = {}
     for entry in previous_entries(previous_codes):
         code = canonical_code(entry.get("code"))
@@ -744,7 +752,12 @@ def carry_forward_previous_codes(autoshift, previous_codes, include_expired, *, 
     carried = 0
     require_representable_platform_expiry(autoshift[0]["codes"] + [entry for entries in groups.values() for entry in entries])
     for (game, code, platform), entries in groups.items():
-        merged = merge_metadata(entries)
+        atoms = set(expanded_platforms(platform))
+        evidence = []
+        if len(atoms) > 1 and atoms <= covered.get((game, code), set()):
+            evidence = [e for e in current_atoms if e.get("game") == game
+                        and canonical_code(e.get("code")) == code and e.get("platform") in atoms]
+        merged = merge_metadata(evidence + entries)  # current evidence first, history last
         if not include_expired and merged["expired"]:
             continue
         entry = dict(entries[0], code=code, **merged)
@@ -966,11 +979,22 @@ def scrape_polygon_bl4_codes(existing_codes_set):
     try:
         soup = BeautifulSoup(r.content, "html.parser")
         root = None
-        for heading in soup.select("main article.w-article #article-body h2#all-borderlands-4-shift-codes"):
+        # Prefer the publisher's legacy anchor, then any positively worded BL4
+        # code-list h2 in the same main article body (anchors change; the owned
+        # container and code-list grammar do not open a document-wide scan).
+        candidates = (soup.select("main article.w-article #article-body h2#all-borderlands-4-shift-codes")
+                      + [h for h in soup.select("main article.w-article #article-body h2")
+                         if bl4_code_list_heading(h.get_text(" ", strip=True))
+                         and not ((games := mentioned_games(h.get_text(" ", strip=True)))
+                                  and "Borderlands 4" not in games)])
+        for heading in candidates:
             body = heading.find_parent(id="article-body")
             if article_owns_node(heading, body):
                 root = body
                 break
+        if root is None:
+            _L.warning("Polygon BL4: no owned code-list section found in the main article body; "
+                       "no Polygon codes or expiration updates this run (layout may have changed)")
         context = root.find_parent("article") if root is not None else None
         code_re = re.compile(r"(?<![A-Za-z0-9-])[A-Za-z0-9]{5}(?:-[A-Za-z0-9]{5}){4}(?![A-Za-z0-9-])")
         codes = []
@@ -1007,7 +1031,9 @@ def scrape_polygon_bl4_codes(existing_codes_set):
         return []
 
 
-NOT_EXPIRED = r"\b(?:not(?:\s+yet)?|never|no\s+longer)\s+expired\b"
+NOT_EXPIRED = (r"\b(?:not(?:\s+yet)?|never|no\s+longer|(?:has|have|had|is|are|was|were)\s+not"
+               r"|(?:has|have|had|is|are|was|were)n['\u2019]?t)"
+               r"(?:\s+yet)?\s+expired\b")
 
 
 PROC_ROOT = Path("/proc")
@@ -1048,6 +1074,34 @@ NEGATED_ACTIVE = r"\b(?:not|no\s+longer)\s+active\b(?!\s+yet\b)|\binactive\b"
 
 
 PENDING = r"\bupcoming\b|\bnot\s+(?:yet\s+active|active\s+yet)\b"
+
+
+_CHECKS = "\u2713\u2714\u2705"
+_MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+          r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?")
+# Only an actual date may follow "Expired" (ISO, numeric or month-name forms).
+_DATE = (r"(?:\d{4}-\d{1,2}-\d{1,2}(?:[ t]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:z|[+-]\d{2}:?\d{2})?)?"
+         r"|\d{4}/\d{1,2}/\d{1,2}|\d{1,2}/\d{1,2}/\d{2,4}"
+         r"|" + _MONTH + r"\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?"
+         r"|\d{1,2}(?:st|nd|rd|th)?\s+" + _MONTH + r"(?:,?\s+\d{4})?)")
+STATUS_CELL_EXPIRED = re.compile(
+    r"(?:(?:yes|y|true|1|x|[" + _CHECKS + r"])"
+    r"|expired(?:\s*[:\-\u2013]\s*(?:yes|y|(?:on\s+)?" + _DATE + r"))?(?:\s+(?:on\s+)?" + _DATE + r")?"
+    r"|no\s+longer\s+active|inactive)[\s.!" + _CHECKS + r"]*", re.I)
+
+
+def status_cell_expired(value):
+    """Explicit expiration-status cell: only positive expiry evidence expires a row.
+
+    A closed whitelist of complete answers is positive: `Yes`/`Y`/`X`/check marks,
+    `Expired` (optionally `: Yes`, `on <date>` or a date), `No longer active` and
+    `Inactive`. Any other text is not evidence (negative, contracted, inverted,
+    pending, validity or placeholder answers such as `No.`, `Hasn't expired`,
+    `Expired: No`, `Not active until Jan 5`, `Unknown`), because expiration is sticky
+    and must not come from free text. Dates belong to the expiry column.
+    """
+    text = " ".join(str(value).split())
+    return bool(STATUS_CELL_EXPIRED.fullmatch(text))
 
 
 def section_is_expired(headings):
@@ -1105,11 +1159,21 @@ def scrape_ign_bl4_codes(existing_codes_set):
                 # scope under neutral/broad sections; a named section still wins.
                 platform = table_platform(headings, table_headers(table))[0] or "universal"
                 fields = remap_dict_keys(dict(zip(table_headers(table), (
-                    cell.get_text(" ", strip=True) for cell in content.find_all("td", recursive=False)))))
+                    cell.get_text(" ", strip=True) for cell in content.find_all(["th", "td"], recursive=False)))))
             rm = re.search(r"\(([^)]+)\)", text)
             reward = fields.get("reward") or (rm.group(1).strip() if rm else "Unknown")
             expired = content.find(["s", "del", "strike"]) is not None
-            expired = expired or explicitly_expired(text) or section_is_expired(headings)
+            # With an explicit status column, that cell (not free row text that
+            # contains it, e.g. "Expired: No") is the row's status-word evidence.
+            row_text = text
+            if node.name == "tr" and "expired" in fields:
+                # Exclude the status cell by position, never by substring.
+                headers = table_headers(table)
+                row_text = " ".join(
+                    cell.get_text(" ", strip=True)
+                    for index, cell in enumerate(content.find_all(["th", "td"], recursive=False))
+                    if index >= len(headers) or "expired" not in remap_dict_keys({headers[index]: None}))
+            expired = expired or explicitly_expired(row_text) or section_is_expired(headings)
             if "expired" in fields:
                 # Explicit status column, interpreted as for MentalMars: positive
                 # evidence only; "No" never un-expires a strike or expired section.
@@ -1390,6 +1454,8 @@ def main(args):
                             for scope, candidates in scoped_rows.items()])
     codes_inc_expired = generateAutoshiftJSON(code_tables, previous_codes, True, repair_catalog=repairs)
     codes_excl_expired = generateAutoshiftJSON(code_tables, previous_codes, False, repair_catalog=repairs)
+    # This run's generated records only: carried-forward history is not current evidence.
+    generated_records = list(codes_inc_expired[0]["codes"])
 
     # Keep previously published codes that no source returned this run
     confirmed = current_named_platforms(code_tables)
@@ -1399,7 +1465,7 @@ def main(args):
     )
     carry_forward_previous_codes(codes_excl_expired, previous_codes, False,
                                  platform_mappings=authoritative_platforms(code_tables), repair_catalog=repairs,
-                                 current_records=codes_inc_expired[0]["codes"], confirmed_platforms=confirmed)
+                                 current_records=generated_records, confirmed_platforms=confirmed)
     if carried_count:
         _L.info(
             "Carried forward %d previously published codes not seen this run",
