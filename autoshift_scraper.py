@@ -317,9 +317,12 @@ def scrape_codes(webpage):
         platform = section_platform(headings)
         # Broad all-platform context is generic evidence, not a dedicated
         # single-platform section; it must not tie with PC/console headings.
-        explicit = platform is not None and expanded_platforms(platform) != ("universal",)
+        # When no section names a platform, a specific code-column header (e.g.
+        # "PC SHiFT Code") is dedicated scope too. Section context still wins
+        # over a reused header (Pre-Sequel console tables with a PC column).
         if platform is None:
             platform = heading_platform(" ".join(headers))
+        explicit = platform is not None and expanded_platforms(platform) != ("universal",)
         # Compatibility for small heading-free legacy callers only. Production
         # config has no positional mapping, and article context always wins.
         legacy = (webpage.get("platform_ordered_tables", [])
@@ -334,15 +337,18 @@ def scrape_codes(webpage):
         for tr in table.find_all("tr"):
             if tr.find_parent("table") is not table:
                 continue
-            cells = tr.find_all("td", recursive=False)
-            if not cells or tr is table.find("tr"):
+            if not tr.find_all("td", recursive=False) or tr is table.find("tr"):
                 continue
+            # Same ownership rule as IGN/Polygon items: excluded descendants
+            # (aside/nav/footer/nested article) contribute no text, reward or strike.
+            content = list_item_own_content(tr)
+            cells = content.find_all("td", recursive=False)
             parsed = {header: (cell.get_text("", strip=False).strip()
                                if "code" in remap_dict_keys({header: None})
                                else cell.get_text(" ", strip=True))
                       for header, cell in zip(headers, cells)}
             parsed = cleanse_codes([parsed])[0]
-            parsed["expired"] = (parsed["expired"] or tr.find(["s", "strike", "del"]) is not None
+            parsed["expired"] = (parsed["expired"] or content.find(["s", "strike", "del"]) is not None
                                  or section_is_expired(headings))
             rows.append(parsed)
         selected.append({
@@ -875,10 +881,17 @@ def merge_candidate_rows(rows):
 
 
 def list_item_own_content(item):
-    """Exclude nested items without mutating their later parsing or heading context."""
+    """Own text/strikes of an accepted item or row, from a copy (never the shared tree).
+
+    Excluded descendants (aside/nav/footer/nested article) never contribute; list
+    items also exclude nested items, which are parsed separately in their own context.
+    """
     content = deepcopy(item)
-    for nested in content.find_all("li"):
-        nested.extract()
+    for excluded in content.find_all(["aside", "nav", "footer", "article"]):
+        excluded.extract()
+    if item.name == "li":
+        for nested in content.find_all("li"):
+            nested.extract()
     return content
 
 
@@ -1007,7 +1020,7 @@ def scrape_ign_bl4_codes(existing_codes_set):
             if (not article_owns_node(node, root)
                     or (node.name == "li" and node.find_parent("table"))):
                 continue
-            content = list_item_own_content(node) if node.name == "li" else node
+            content = list_item_own_content(node)
             text = content.get_text(" ", strip=True)
             if (games := mentioned_games(text)) and "Borderlands 4" not in games:
                 continue
@@ -1024,11 +1037,15 @@ def scrape_ign_bl4_codes(existing_codes_set):
             if node.name == "tr":
                 table = node.find_parent("table")
                 fields = remap_dict_keys(dict(zip(table_headers(table), (
-                    cell.get_text(" ", strip=True) for cell in node.find_all("td", recursive=False)))))
+                    cell.get_text(" ", strip=True) for cell in content.find_all("td", recursive=False)))))
             rm = re.search(r"\(([^)]+)\)", text)
             reward = fields.get("reward") or (rm.group(1).strip() if rm else "Unknown")
             expired = content.find(["s", "del", "strike"]) is not None
             expired = expired or explicitly_expired(text) or section_is_expired(headings)
+            if "expired" in fields:
+                # Explicit status column, interpreted as for MentalMars: positive
+                # evidence only; "No" never un-expires a strike or expired section.
+                expired = expired or cleanse_codes([{"expired": fields["expired"]}])[0]["expired"]
             for match in matches:
                 code = match.upper()
                 if code in existing_codes_set:

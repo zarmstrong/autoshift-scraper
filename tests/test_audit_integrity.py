@@ -2149,3 +2149,112 @@ def test_direct_cells_strikes_no_tbody(monkeypatch):
     </table></figure>""", primary=True)
     tables = scraper.scrape_codes(scraper.webpages[0])
     assert tables[0]["codes"] == [dict(code=A, reward="5 Golden Keys", expires="Dec 15, 2026", expired=True)]
+
+
+# Review round 11: excluded descendants inside an accepted owned item/row.
+@pytest.mark.parametrize("source", ["ign", "polygon"])
+@pytest.mark.parametrize("region", ["aside", "nav", "footer", "article"])
+def test_excluded_descendants_inside_owned_item_emit_no_code_reward_or_strike(monkeypatch, tmp_path, source, region):
+    body = (f"<h2 id='all-borderlands-4-shift-codes'>Active Borderlands 4 SHiFT Codes</h2>"
+            f"<ul><li>{A} (Legit Key)<{region}><p>{B} (Sidebar example)</p>"
+            f"<p><s>{C}</s> Expired sidebar</p></{region}></li></ul>")
+    response(monkeypatch, supplement_page(source, body))
+    parse = getattr(scraper, f"scrape_{source}_bl4_codes")
+    assert parse(set()) == [dict(code=A, reward="Legit Key", expires="Unknown", expired=False)]
+    output, views = secondary_main_views(monkeypatch, tmp_path, previous(), source, body)
+    assert [(entry["code"], entry["platform"], entry["reward"], entry["expired"]) for entry in output[0]["codes"]] == [
+        (A, "universal", "Legit Key", False)]
+    assert [entry["code"] for entry in views[False][0]["codes"]] == [A]
+
+
+@pytest.mark.parametrize("region", ["aside", "nav", "footer", "article"])
+def test_ign_owned_table_row_ignores_excluded_descendants_in_cells(monkeypatch, region):
+    body = (f"<h2>Active Borderlands 4 SHiFT Codes</h2><table><tr><th>SHiFT Code</th><th>Reward</th></tr>"
+            f"<tr><td>{A}</td><td>Legit Key<{region}>{B} <s>old</s> Expired sidebar</{region}></td></tr></table>")
+    response(monkeypatch, supplement_page("ign", body))
+    assert scraper.scrape_ign_bl4_codes(set()) == [dict(code=A, reward="Legit Key", expires="Unknown", expired=False)]
+
+
+@pytest.mark.parametrize("source", ["ign", "polygon"])
+def test_excluded_descendant_removal_keeps_legitimate_nested_code_subsections(monkeypatch, source):
+    body = (f"<h2 id='all-borderlands-4-shift-codes'>Active Borderlands 4 SHiFT Codes</h2>"
+            f"<ul><li>{A} (Key)<aside>{C} <s>x</s></aside><ul><li><s>{B}</s> (Skin)<nav>{C}</nav></li></ul></li></ul>"
+            f"<h3>Cosmetic Codes</h3><ul><li>{C} (Cosmetic)</li></ul>")
+    response(monkeypatch, supplement_page(source, body))
+    rows = getattr(scraper, f"scrape_{source}_bl4_codes")(set())
+    assert {entry["code"]: (entry["reward"], entry["expired"]) for entry in rows} == {
+        A: ("Key", False), B: ("Skin", True), C: ("Cosmetic", False)}
+
+
+# Review round 11: a specific column-header scope is dedicated, not generic.
+@pytest.mark.parametrize("header,scope,explicit", [
+    ("PC SHiFT Code", "pc", True), ("Xbox SHiFT Code", "xbox", True), ("Steam SHiFT Code", "steam", True),
+    ("All Platforms SHiFT Code", "universal", False), ("SHiFT Code", "universal", False)])
+def test_column_header_specific_scope_is_explicit_under_neutral_heading(monkeypatch, header, scope, explicit):
+    response(monkeypatch, f"""<article><h1>Borderlands 4 SHiFT Codes</h1><h2>Permanent Codes</h2>
+    <table><tr><th>{header}</th><th>Reward</th></tr><tr><td>{A}</td><td>Skin</td></tr></table></article>""", primary=True)
+    tables = scraper.scrape_codes(scraper.webpages[0])
+    assert [(source["platform"], source["platform_explicit"], source["platform_authoritative"]) for source in tables] == [
+        (scope, explicit, True)]
+
+
+@pytest.mark.parametrize("generic", ["ign", "polygon", "primary"])
+def test_column_header_pc_scope_is_not_broadened_by_generic_occurrence_through_main(monkeypatch, tmp_path, generic):
+    pc = ("<h2>Permanent Codes</h2><table><tr><th>PC SHiFT Code</th><th>Reward</th></tr>"
+          f"<tr><td>{A}</td><td>PC Skin</td></tr></table>")
+    other = f"<h2 id='all-borderlands-4-shift-codes'>Active Borderlands 4 SHiFT Codes</h2><ul><li>{A} (Generic Skin)</li></ul>"
+    sources = dict(primary=pc)
+    if generic == "primary":
+        sources["primary"] += ("<h2>Bonus Codes</h2><table><tr><th>SHiFT Code</th><th>Reward</th></tr>"
+                               f"<tr><td>{A}</td><td>Generic Skin</td></tr></table>")
+    else:
+        sources[generic] = other
+    prior = None
+    for run in range(2):
+        output = scoped_source_main(monkeypatch, tmp_path, baseline=prior, **sources)
+        byplatform = {entry["platform"]: entry for entry in output[0]["codes"]}
+        assert set(byplatform) == {"steam", "epic"}
+        assert all(entry["reward"] == "PC Skin" and "mentalmars.com" in entry["link"] for entry in byplatform.values())
+        assert output[0]["meta"]["newcodecount"] == (1 if run == 0 else 0)
+        if prior is not None:
+            assert output[0]["codes"] == prior[0]["codes"]
+        prior = output
+
+
+def test_section_platform_still_overrides_reused_console_header_guard(monkeypatch):
+    response(monkeypatch, f"""<article><h1>Borderlands The Pre-Sequel SHiFT Codes</h1><h2>Xbox SHiFT Codes</h2>
+    <table><tr><th>Reward</th><th>PC SHiFT Code</th></tr><tr><td>5 Keys</td><td>{A}</td></tr></table></article>""")
+    tables = scraper.scrape_codes(dict(game="Borderlands The Pre-Sequel", sourceURL="https://example.invalid"))
+    assert [(source["platform"], source["platform_explicit"]) for source in tables] == [("xbox", True)]
+
+
+# Review round 11: IGN explicit status columns combine with strikes/sections.
+@pytest.mark.parametrize("status", ["Yes", "No", None])
+@pytest.mark.parametrize("section", ["Active", "Expired"])
+@pytest.mark.parametrize("struck", [False, True])
+def test_ign_explicit_status_column_combines_with_row_and_section_evidence(monkeypatch, tmp_path, status, section, struck):
+    column = "" if status is None else "<th>Expired</th>"
+    value = "" if status is None else f"<td>{status}</td>"
+    code = f"<s>{A}</s>" if struck else A
+    body = (f"<h2>{section} Borderlands 4 SHiFT Codes</h2><table><tr><th>SHiFT Code</th><th>Reward</th>{column}</tr>"
+            f"<tr><td>{code}</td><td>Skin</td>{value}</tr></table>")
+    expected = status == "Yes" or section == "Expired" or struck
+    response(monkeypatch, supplement_page("ign", body))
+    assert scraper.scrape_ign_bl4_codes(set()) == [dict(code=A, reward="Skin", expires="Unknown", expired=expected)]
+    output, views = secondary_main_views(monkeypatch, tmp_path, previous(), "ign", body)
+    assert [(entry["code"], entry["platform"], entry["expired"]) for entry in output[0]["codes"]] == [(A, "universal", expected)]
+    assert [entry["code"] for entry in views[False][0]["codes"]] == ([] if expected else [A])
+
+
+@pytest.mark.parametrize("region", ["aside", "nav", "footer", "article"])
+def test_mentalmars_cell_excluded_descendants_contribute_no_reward_strike_or_status(monkeypatch, region):
+    """Round 11 sibling seam: owned table rows ignore excluded descendants, like IGN/Polygon items."""
+    def observed(extra):
+        response(monkeypatch, "<article><h1>Borderlands 4 SHiFT Codes</h1><table>"
+                 "<tr><th>SHiFT Code</th><th>Reward</th><th>Expired</th></tr>"
+                 f"<tr><td>{A}</td><td>Golden Key{extra}</td><td>No</td></tr></table></article>", primary=True)
+        return [(entry["code"], entry["reward"], entry["expired"])
+                for source in scraper.scrape_codes(scraper.webpages[0]) for entry in source["codes"]]
+    control = observed("")
+    assert control == [(A, "Golden Key", False)]
+    assert observed(f"<{region}><s>Sidebar Skin</s> Expired</{region}>") == control

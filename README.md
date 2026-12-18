@@ -98,6 +98,9 @@ publication credentials are needed.
   generic rows for the same game/code. Production configuration has no figure indices.
   Broad headings covering all supported platforms remain generic; named specific
   headings provide the explicit classification, even under an all-platform article title.
+  When no enclosing section names a platform, a specific code-column header such as
+  `PC SHiFT Code` is likewise explicit scope, so a generic occurrence elsewhere cannot
+  add `universal`; broad all-platform headers stay generic.
   Steam-only and Epic-only sections emit only their named storefront. An explicit
   store qualifier wins the generic PC word (`PC (Steam)` means Steam only); plain
   PC and Steam+Epic cover both stores. Recognized partial groups retain exactly
@@ -157,6 +160,9 @@ publication credentials are needed.
   matching its helper.
   Polygon and IGN list items use only their own text and strikes, excluding nested
   items; nested child codes are parsed separately with their own reward/status.
+  Aside, navigation, footer and nested-article descendants inside an accepted item,
+  IGN table row or MentalMars table row contribute no codes, rewards, strikes or
+  status text (parsed from a copy; the shared document is not modified).
   Discovery is positively bounded: Polygon uses its anchored code section inside
   the main article body; IGN uses code-list sections in the guide's `.wiki-html`
   content. Unrelated peer/nested headings close a section rather than inheriting
@@ -165,8 +171,9 @@ publication credentials are needed.
   Supported nested code subsections remain eligible, including IGN's expired lists
   and tables. Missing containers or all-excluded candidates never open a document-wide
   fallback, and do not cause additional requests.
-- MentalMars explicit expiration-status columns are combined with strikes and
-  section status, never overwritten by an unstruck row. MentalMars, IGN and Polygon
+- MentalMars and IGN explicit expiration-status columns are combined with strikes and
+  section status, never overwritten by an unstruck row; an explicit `No` does not
+  un-expire a struck row or one in an expired section. MentalMars, IGN and Polygon
   use the nearest unambiguous Active/Expired/Not expired heading; mixed-status titles
   are neutral, and neutral year/cosmetic subheadings inherit their enclosing status.
 - Within applicable platform scopes, explicit expired sections/strikes (including
@@ -213,6 +220,10 @@ publication credentials are needed.
   Removal requires the exact game/code/platform **and archived/link lineage**, plus
   current positive rows establishing all approved replacement platforms. Changed
   fingerprints or current positive confirmation of an old platform preserve it.
+  Confirmation is per-run evidence: version 2 stores no confirmation marker, and every
+  catalog lineage's link is its game's only (MentalMars) source URL while archives are
+  game/code-wide, so a confirmed record stays field-identical to its audited lineage.
+  A later run with all replacements but no confirmation therefore applies the repair.
   A missing code/page cannot consume its history. The catalog is not a new source,
   permanent code/platform blacklist, complete-inventory flag or second history store.
   Narrow provenance exception: a surviving historical scope named in that group's
