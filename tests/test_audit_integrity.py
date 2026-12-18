@@ -2780,7 +2780,7 @@ def test_round13_gate_overflow_ids_are_never_mirrored(monkeypatch, tmp_path, cap
             return os.stat_result(fields)
         return result
     calls = []
-    monkeypatch.setattr(scraper, "kernel_overflow_ids", lambda: (65534, 65534))
+    monkeypatch.setattr(scraper, "namespace_overflow_ids", lambda: (65534, 65534))
     monkeypatch.setattr(scraper.Path, "stat", fake_stat)
     monkeypatch.setattr(scraper.os, "fchown", lambda fd, u, g: calls.append((u, g)), raising=False)
     primary[0]["codes"][0]["reward"] = "Updated Skin"
@@ -2789,3 +2789,86 @@ def test_round13_gate_overflow_ids_are_never_mirrored(monkeypatch, tmp_path, cap
     assert json.loads(output.read_text())[0]["codes"][0]["reward"] == "Updated Skin"
     assert calls == expected_calls
     assert any("ownership" in record.getMessage().lower() for record in caplog.records)
+
+
+def test_round14_real_65534_owner_is_mirrored_outside_user_namespaces(monkeypatch, tmp_path):
+    """Outside a partial user-namespace map, 65534 is a real account (nobody/nogroup), not 'unmapped'."""
+    primary = [table([row()])]
+    isolated_main(monkeypatch, tmp_path, previous(), primary)
+    output = tmp_path / "data/shiftcodes.json"
+    proc = tmp_path / "proc"
+    (proc / "self").mkdir(parents=True)
+    (proc / "sys/kernel").mkdir(parents=True)
+    for name in ("uid_map", "gid_map"):
+        (proc / "self" / name).write_text("         0          0 4294967295\n")
+    for name in ("overflowuid", "overflowgid"):
+        (proc / "sys/kernel" / name).write_text("65534\n")
+    monkeypatch.setattr(scraper, "PROC_ROOT", proc)
+    real_stat = scraper.Path.stat
+    def fake_stat(self, *args, **kwargs):
+        result = real_stat(self, *args, **kwargs)
+        if self.absolute() == output.absolute():
+            fields = list(result)
+            fields[4], fields[5] = 65534, 65534
+            return os.stat_result(fields)
+        return result
+    calls = []
+    monkeypatch.setattr(scraper.Path, "stat", fake_stat)
+    monkeypatch.setattr(scraper.os, "fchown", lambda fd, u, g: calls.append((u, g)), raising=False)
+    primary[0]["codes"][0]["reward"] = "Updated Skin"
+    scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+    assert calls == [(65534, 65534)]
+
+
+@pytest.mark.parametrize("uid_map,expected", [
+    ("0 0 4294967295", (None, None)), ("0 100000 65536", (65534, 65534))])
+def test_round14_overflow_ids_apply_only_inside_partial_user_namespace_maps(monkeypatch, tmp_path, uid_map, expected):
+    proc = tmp_path / "proc"
+    (proc / "self").mkdir(parents=True)
+    (proc / "sys/kernel").mkdir(parents=True)
+    for name in ("uid_map", "gid_map"):
+        (proc / "self" / name).write_text(uid_map + "\n")
+    for name in ("overflowuid", "overflowgid"):
+        (proc / "sys/kernel" / name).write_text("65534\n")
+    monkeypatch.setattr(scraper, "PROC_ROOT", proc)
+    assert scraper.namespace_overflow_ids() == expected
+
+
+@pytest.mark.parametrize("winerror", [32, 5])
+def test_round14_windows_sharing_violation_on_replace_is_retried(monkeypatch, tmp_path, winerror):
+    primary = [table([row()])]
+    isolated_main(monkeypatch, tmp_path, previous(), primary)
+    output = tmp_path / "data/shiftcodes.json"
+    real_replace = Path.replace
+    attempts = []
+    def flaky(pending, target):
+        attempts.append(pending)
+        if len(attempts) < 3:
+            error = PermissionError(13, "The process cannot access the file")
+            error.winerror = winerror
+            raise error
+        return real_replace(pending, target)
+    monkeypatch.setattr(Path, "replace", flaky)
+    monkeypatch.setattr(scraper.time, "sleep", lambda seconds: None)
+    primary[0]["codes"][0]["reward"] = "Updated Skin"
+    scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+    assert len(attempts) == 3
+    assert json.loads(output.read_text())[0]["codes"][0]["reward"] == "Updated Skin"
+    assert not list(output.parent.glob(".shiftcodes.json.*.tmp"))
+
+
+def test_round14_non_sharing_permission_error_is_not_retried(monkeypatch, tmp_path):
+    primary = [table([row()])]
+    isolated_main(monkeypatch, tmp_path, previous(), primary)
+    output = tmp_path / "data/shiftcodes.json"
+    original = output.read_bytes()
+    attempts = []
+    def denied(pending, target):
+        attempts.append(pending)
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(Path, "replace", denied)
+    monkeypatch.setattr(scraper.time, "sleep", lambda seconds: None)
+    primary[0]["codes"][0]["reward"] = "Updated Skin"
+    with pytest.raises(PermissionError):
+        scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+    assert len(attempts) == 1 and output.read_bytes() == original

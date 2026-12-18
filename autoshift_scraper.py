@@ -1010,12 +1010,30 @@ def scrape_polygon_bl4_codes(existing_codes_set):
 NOT_EXPIRED = r"\b(?:not(?:\s+yet)?|never|no\s+longer)\s+expired\b"
 
 
-def kernel_overflow_ids():
-    """User-namespace overflow uid/gid (unmapped owners appear as these); default 65534."""
+PROC_ROOT = Path("/proc")
+REPLACE_ATTEMPTS = 10
+
+
+def namespace_overflow_ids():
+    """(uid, gid) overflow IDs that may stand for unmapped host owners, else None each.
+
+    Only a partial user-namespace ID map shows unmapped owners as the kernel
+    overflow ID. With the full identity map (or no /proc), 65534 is a real
+    account such as nobody/nogroup and must be mirrored like any other owner.
+    """
     ids = []
-    for name in ("overflowuid", "overflowgid"):
+    for map_name, overflow_name in (("uid_map", "overflowuid"), ("gid_map", "overflowgid")):
         try:
-            ids.append(int(Path("/proc/sys/kernel", name).read_text().strip()))
+            ranges = [line.split() for line in (PROC_ROOT / "self" / map_name).read_text().splitlines()
+                      if line.strip()]
+        except OSError:
+            ids.append(None)
+            continue
+        if ranges == [["0", "0", "4294967295"]]:
+            ids.append(None)
+            continue
+        try:
+            ids.append(int((PROC_ROOT / "sys/kernel" / overflow_name).read_text().strip()))
         except (OSError, ValueError):
             ids.append(65534)
     return tuple(ids)
@@ -1455,12 +1473,14 @@ def main(args):
             # Never abort the write over ownership; ACLs are not mirrored.
             fchown = getattr(os, "fchown", None)
             if current is not None and fchown is not None:
-                # In a user namespace an unmapped host owner shows up as the
-                # kernel overflow ID; mirroring it would hand the file to "nobody".
-                overflow_uid, overflow_gid = kernel_overflow_ids()
+                # In a user namespace with a partial ID map, an unmapped host owner
+                # shows up as the kernel overflow ID; mirroring it would hand the
+                # file to "nobody". Outside such a namespace 65534 is a real owner.
+                overflow_uid, overflow_gid = namespace_overflow_ids()
                 uid = -1 if current.st_uid == overflow_uid else current.st_uid
                 gid = -1 if current.st_gid == overflow_gid else current.st_gid
-                problems = ["unmapped (overflow) owner/group not mirrored"] if -1 in (uid, gid) else []
+                problems = (["user-namespace overflow owner/group (possibly unmapped) not mirrored"]
+                            if -1 in (uid, gid) else [])
                 if (uid, gid) != (-1, -1):
                     try:
                         fchown(handle.fileno(), uid, gid)
@@ -1478,15 +1498,23 @@ def main(args):
                                current.st_uid, current.st_gid, target, "; ".join(problems))
         # Closed before replacement; concurrent local invocations use separate
         # files. Readers see complete JSON, with last replacement winning.
-        try:
-            pending.replace(target)
-        except OSError as error:
-            if error.errno != errno.EBUSY:
-                raise
-            raise OSError(errno.EBUSY,
-                          "Atomic output replacement failed with EBUSY; if the JSON file is a bind mount, "
-                          "mount parent data directory rather than JSON file. File-level mount points "
-                          "cannot be atomically replaced.", str(target)) from error
+        for attempt in range(1, REPLACE_ATTEMPTS + 1):
+            try:
+                pending.replace(target)
+                break
+            except OSError as error:
+                if error.errno == errno.EBUSY:
+                    raise OSError(errno.EBUSY,
+                                  "Atomic output replacement failed with EBUSY; if the JSON file is a bind mount, "
+                                  "mount parent data directory rather than JSON file. File-level mount points "
+                                  "cannot be atomically replaced.", str(target)) from error
+                # Windows: a reader holding the destination without delete sharing
+                # (sharing violation 32 / access denied 5) is transient; retry briefly.
+                if getattr(error, "winerror", None) not in (5, 32) or attempt == REPLACE_ATTEMPTS:
+                    raise
+                _L.warning("Output %s is open in another process (attempt %d/%d); retrying replacement",
+                           target, attempt, REPLACE_ATTEMPTS)
+                time.sleep(0.2 * attempt)
     finally:
         if pending is not None:
             pending.unlink(missing_ok=True)

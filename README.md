@@ -275,10 +275,14 @@ publication credentials are needed.
   a swapped-in symlink (on Windows, which lacks `fchmod`, the mode is set by path while the
   file is still open). Linux clears setuid/setgid bits when ownership is mirrored; those
   bits are not restored on the JSON output. Windows has no `chown`, so ownership is left to the platform. In a user
-  namespace an unmapped host owner appears as the kernel overflow ID
+  namespace with a partial ID map (`/proc/self/uid_map`/`gid_map` other than the full
+  identity range), an unmapped host owner appears as the kernel overflow ID
   (`/proc/sys/kernel/overflowuid`/`overflowgid`, normally 65534); that ID is never
   mirrored (it would hand the file to "nobody"), the other ID still is, and a WARNING
-  is logged.
+  is logged. Outside such a namespace 65534 is an ordinary owner (e.g. `nobody`) and is
+  mirrored. On Windows, a reader holding the output without delete sharing makes
+  replacement fail (WinError 5 access denied or 32 sharing violation); it is retried briefly (up to 10 attempts,
+  about 9 seconds) before the error is raised.
   ACLs are not mirrored. A mode-setting
   failure aborts replacement. Failures clean up only that invocation's temporary
   file. Concurrent local replacements are last-writer-wins, not freshness-ordered.
