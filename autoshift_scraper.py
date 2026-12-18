@@ -7,6 +7,7 @@ import tempfile
 import stat
 import errno
 import hashlib
+import os
 from copy import deepcopy
 from datetime import datetime, timezone, timedelta
 from os import path, makedirs
@@ -262,7 +263,7 @@ def mentioned_games(text):
         "Borderlands 3": r"borderlands\s*3\b|\bbl3\b",
         "Borderlands 2": r"borderlands\s*2\b|\bbl2\b",
         "Borderlands The Pre-Sequel": r"pre[- ]sequel|\bbltps\b",
-        "Borderlands: Game of the Year Edition": r"borderlands\s*(?:goty|game of the year)|\bgoty\b",
+        "Borderlands: Game of the Year Edition": r"borderlands\W*(?:goty|game\s+of\s+the\s+year)|\bgoty\b",
         "Tiny Tina's Wonderlands": r"wonderlands|\bttwl\b",
     }
     games = {game for game, pattern in patterns.items() if re.search(pattern, text, re.I)}
@@ -924,7 +925,7 @@ def bl4_code_list_heading(text):
     text = re.sub(r"[,/+&|()]|\band\b", " ", text, flags=re.I)
     text = " ".join(text.split())
     return re.fullmatch(
-        r"(?:(?:all|active|inactive|expired|not|never|no longer|other|current|new|bonus|cosmetic|cosmetics|"
+        r"(?:(?:all|active|inactive|expired|not|never|no longer|yet|upcoming|other|current|new|bonus|cosmetic|cosmetics|"
         r"permanent|shift|pc|20\d{2})\s+)*codes(?:\s+rewards)?"
         r"(?:\s+for\s+pc(?:\s+pc)*)?", text, re.I) is not None
 
@@ -1006,24 +1007,42 @@ def scrape_polygon_bl4_codes(existing_codes_set):
         return []
 
 
+NOT_EXPIRED = r"\b(?:not(?:\s+yet)?|never|no\s+longer)\s+expired\b"
+
+
+def kernel_overflow_ids():
+    """User-namespace overflow uid/gid (unmapped owners appear as these); default 65534."""
+    ids = []
+    for name in ("overflowuid", "overflowgid"):
+        try:
+            ids.append(int(Path("/proc/sys/kernel", name).read_text().strip()))
+        except (OSError, ValueError):
+            ids.append(65534)
+    return tuple(ids)
+
+
 def explicitly_expired(text):
-    text = re.sub(r"\b(?:not|never|no longer)\s+expired\b", "", text, flags=re.I)
+    text = re.sub(NOT_EXPIRED, "", text, flags=re.I)
     return bool(re.search(r"\bexpired\b", text, re.I))
 
 
 NEGATED_ACTIVE = r"\b(?:not|no\s+longer)\s+active\b(?!\s+yet\b)|\binactive\b"
 
 
+PENDING = r"\bupcoming\b|\bnot\s+(?:yet\s+active|active\s+yet)\b"
+
+
 def section_is_expired(headings):
     """Nearest unambiguous status wins; mixed titles and neutral headings defer.
 
     Negated activity ("No Longer Active", "Not Active", "Inactive") is expired
-    status, never active status; "Not expired" stays active.
+    status, never active status; "Not expired" and pending wording ("Upcoming",
+    "Not Yet Active") are active status, so expiration never sticks to them.
     """
     for heading in headings:
         expired = explicitly_expired(heading) or bool(re.search(NEGATED_ACTIVE, heading, re.I))
         remainder = re.sub(NEGATED_ACTIVE, "", heading, flags=re.I)
-        active = bool(re.search(r"\bactive\b|\b(?:not|never|no longer)\s+expired\b", remainder, re.I))
+        active = bool(re.search(r"\bactive\b|" + NOT_EXPIRED + "|" + PENDING, remainder, re.I))
         if active != expired:
             return expired
     return False
@@ -1412,17 +1431,53 @@ def main(args):
     target.parent.mkdir(parents=True, exist_ok=True)
     pending = None
     try:
+        try:
+            current = target.stat()
+        except FileNotFoundError:
+            current = None
+        output_mode = stat.S_IMODE(current.st_mode) if current is not None else 0o644
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent,
                                          prefix=f".{target.name}.", suffix=".tmp", delete=False) as handle:
             pending = Path(handle.name)
             handle.write(serialized)
+            handle.flush()
+            # Mode and ownership go through the open descriptor, never the path:
+            # whoever owns the directory could swap a closed temp path for a
+            # symlink, and a root writer would then chmod/chown its target.
+            fchmod = getattr(os, "fchmod", None)
+            if fchmod is not None:
+                fchmod(handle.fileno(), output_mode)
+            else:  # Windows: no fchmod/fchown; the mode is applied by path.
+                pending.chmod(output_mode)
+            # Keep existing readers' access: mirror the replaced file's owner/group
+            # when permitted (e.g. a root container writing a host-owned file). If
+            # only the group can be kept (non-root member of that group), keep it.
+            # Never abort the write over ownership; ACLs are not mirrored.
+            fchown = getattr(os, "fchown", None)
+            if current is not None and fchown is not None:
+                # In a user namespace an unmapped host owner shows up as the
+                # kernel overflow ID; mirroring it would hand the file to "nobody".
+                overflow_uid, overflow_gid = kernel_overflow_ids()
+                uid = -1 if current.st_uid == overflow_uid else current.st_uid
+                gid = -1 if current.st_gid == overflow_gid else current.st_gid
+                problems = ["unmapped (overflow) owner/group not mirrored"] if -1 in (uid, gid) else []
+                if (uid, gid) != (-1, -1):
+                    try:
+                        fchown(handle.fileno(), uid, gid)
+                    except OSError:
+                        if uid != -1 and gid != -1:
+                            try:
+                                fchown(handle.fileno(), -1, gid)
+                                problems.append("group kept; owner falls back to this process")
+                            except OSError:
+                                problems.append("owner and group fall back to this process")
+                        else:
+                            problems.append("falls back to this process")
+                if problems:
+                    _L.warning("Could not fully preserve ownership %s:%s of %s: %s",
+                               current.st_uid, current.st_gid, target, "; ".join(problems))
         # Closed before replacement; concurrent local invocations use separate
         # files. Readers see complete JSON, with last replacement winning.
-        try:
-            output_mode = stat.S_IMODE(target.stat().st_mode)
-        except FileNotFoundError:
-            output_mode = 0o644
-        pending.chmod(output_mode)
         try:
             pending.replace(target)
         except OSError as error:

@@ -184,7 +184,7 @@ publication credentials are needed.
   use the nearest unambiguous Active/Expired/Not expired heading; mixed-status titles
   are neutral, and neutral year/cosmetic subheadings inherit their enclosing status.
   Negated activity (`No Longer Active`, `Not Active`, `Inactive`) is expired status;
-  `Not expired` and pending wording (`Not Active Yet`, `Not Yet Active`) remain active,
+  `Not expired`, `Not yet expired` and pending wording (`Not Active Yet`, `Not Yet Active`, `Upcoming`) remain active,
   because expiration is sticky and must not block a code before it launches.
 - Within applicable platform scopes, explicit expired sections/strikes (including
   MentalMars section headings), previous expired flags (including manual marks),
@@ -266,7 +266,20 @@ publication credentials are needed.
   use a securely created, unique temporary file in the target directory, closed
   before atomic replacement. The completed temporary file preserves an existing
   target's POSIX permission mode, or uses explicit `0644` for new public-code output;
-  the process umask is never changed. Ownership and ACLs are not mirrored. A mode-setting
+  the process umask is never changed. The replaced file's owner and group are mirrored
+  when the process may do so (for example, a root container writing a host-owned file);
+  if only the group can be kept it is kept, and any ownership failure (including
+  `EINVAL` for unmapped IDs in user namespaces) logs a WARNING without aborting the
+  write. Mode and ownership are applied through the temporary file's open descriptor
+  (`fchmod`/`fchown`), not its path after close, so a directory owner cannot redirect them through
+  a swapped-in symlink (on Windows, which lacks `fchmod`, the mode is set by path while the
+  file is still open). Linux clears setuid/setgid bits when ownership is mirrored; those
+  bits are not restored on the JSON output. Windows has no `chown`, so ownership is left to the platform. In a user
+  namespace an unmapped host owner appears as the kernel overflow ID
+  (`/proc/sys/kernel/overflowuid`/`overflowgid`, normally 65534); that ID is never
+  mirrored (it would hand the file to "nobody"), the other ID still is, and a WARNING
+  is logged.
+  ACLs are not mirrored. A mode-setting
   failure aborts replacement. Failures clean up only that invocation's temporary
   file. Concurrent local replacements are last-writer-wins, not freshness-ordered.
   With no credentials, a successful run writes locally.

@@ -1,6 +1,8 @@
 """Offline regressions from the December 2026 source audit (minimal excerpts)."""
 import copy
+import errno
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -1414,13 +1416,15 @@ def test_failed_tempfile_mode_change_preserves_target_and_cleans_only_own_file(m
     unrelated.write_text("another writer's pending bytes")
     primary[0]["codes"][0]["reward"] = "Updated Skin"
     pending_paths = []
-    def fail_chmod(pending, mode, **kwargs):
+    def fail_chmod(fd, mode):
+        # Round 13: mode is applied through the open descriptor, not the swappable path.
+        pending = Path(os.readlink(f"/proc/self/fd/{fd}"))
         pending_paths.append(pending.resolve())
         assert pending.parent.resolve() == output.parent.resolve()
         assert mode == 0o640
         assert json.loads(pending.read_text())[0]["codes"][0]["reward"] == "Updated Skin"
         raise OSError("offline chmod failure")
-    monkeypatch.setattr(Path, "chmod", fail_chmod)
+    monkeypatch.setattr(scraper.os, "fchmod", fail_chmod)
     original_replace = Path.replace
     replacements = []
     def replace(pending, target):
@@ -2604,3 +2608,184 @@ def test_supplement_inactive_heading_is_an_accepted_expired_section(monkeypatch,
 def test_upcoming_not_yet_active_heading_is_not_expired(heading, expired):
     """Expiration is sticky, so pending codes must not be expired by 'not active yet' wording."""
     assert scraper.section_is_expired([heading]) is expired
+
+
+@pytest.mark.parametrize("title", ["Borderlands: Game of the Year Edition SHiFT Codes",
+                                   "Borderlands - Game of the Year SHiFT Codes", "Borderlands GOTY SHiFT Codes"])
+def test_round13_goty_official_title_subsection_is_other_game(monkeypatch, title):
+    data = lambda code: f"<table><tr><th>SHiFT Code</th></tr><tr><td>{code}</td></tr></table>"
+    response(monkeypatch, "<article><h1>Borderlands 4 SHiFT Codes</h1>" + data(A)
+             + f"<h2>{title}</h2>" + data(B) + "</article>", primary=True)
+    codes = [entry["code"] for source in scraper.scrape_codes(scraper.webpages[0]) for entry in source["codes"]]
+    assert codes == [A]
+
+
+@pytest.mark.parametrize("source", ["ign", "polygon"])
+@pytest.mark.parametrize("label", ["Not Yet Active SHiFT Codes", "Not Active Yet SHiFT Codes", "Upcoming SHiFT Codes"])
+def test_round13_pending_sections_are_admitted_and_stay_active(monkeypatch, source, label):
+    response(monkeypatch, f"""<h2 id="all-borderlands-4-shift-codes">Active SHiFT Codes</h2>
+    <ul><li>{B} (Skin)</li></ul><h2>{label}</h2><ul><li>{A} (Key)</li></ul>""", source=source)
+    codes = getattr(scraper, f"scrape_{source}_bl4_codes")(set())
+    assert {(c["code"], c["expired"]) for c in codes} == {(B, False), (A, False)}
+
+
+def test_round13_atomic_replacement_preserves_existing_owner_and_group(monkeypatch, tmp_path):
+    primary = [table([row()])]
+    isolated_main(monkeypatch, tmp_path, previous(), primary)
+    output = tmp_path / "data/shiftcodes.json"
+    real_stat = scraper.Path.stat
+    calls = []
+    def fake_stat(self, *args, **kwargs):
+        result = real_stat(self, *args, **kwargs)
+        if self.absolute() == output.absolute():
+            fields = list(result)
+            fields[4], fields[5] = 4242, 4343  # st_uid, st_gid of a host-owned file
+            return os.stat_result(fields)
+        return result
+    monkeypatch.setattr(scraper.Path, "stat", fake_stat)
+    monkeypatch.setattr(scraper.os, "fchown", lambda fd, uid, gid: calls.append((fd, uid, gid)), raising=False)
+    primary[0]["codes"][0]["reward"] = "Updated Skin"
+    scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+    assert json.loads(output.read_text())[0]["codes"][0]["reward"] == "Updated Skin"
+    assert len(calls) == 1 and calls[0][1:] == (4242, 4343) and isinstance(calls[0][0], int)
+
+
+def test_round13_unpermitted_ownership_preservation_warns_and_still_replaces(monkeypatch, tmp_path, caplog):
+    primary = [table([row()])]
+    isolated_main(monkeypatch, tmp_path, previous(), primary)
+    output = tmp_path / "data/shiftcodes.json"
+    real_stat = scraper.Path.stat
+    def fake_stat(self, *args, **kwargs):
+        result = real_stat(self, *args, **kwargs)
+        if self.absolute() == output.absolute():
+            fields = list(result)
+            fields[4], fields[5] = 4242, 4343
+            return os.stat_result(fields)
+        return result
+    def denied(*args):
+        raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(scraper.Path, "stat", fake_stat)
+    monkeypatch.setattr(scraper.os, "fchown", denied, raising=False)
+    primary[0]["codes"][0]["reward"] = "Updated Skin"
+    with caplog.at_level("WARNING"):
+        scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+    assert json.loads(output.read_text())[0]["codes"][0]["reward"] == "Updated Skin"
+    assert any("ownership" in record.getMessage().lower() for record in caplog.records)
+    assert not list(output.parent.glob(".shiftcodes.json.*.tmp"))
+
+
+@pytest.mark.parametrize("source", ["ign", "polygon"])
+@pytest.mark.parametrize("label", ["Not Yet Expired SHiFT Codes", "Not Expired SHiFT Codes"])
+def test_round13_gate_not_yet_expired_sections_stay_active(monkeypatch, source, label):
+    assert scraper.section_is_expired([label]) is False
+    response(monkeypatch, f"""<h2 id="all-borderlands-4-shift-codes">Active SHiFT Codes</h2>
+    <ul><li>{B} (Skin)</li></ul><h2>{label}</h2><ul><li>{A} (Key)</li></ul>""", source=source)
+    codes = getattr(scraper, f"scrape_{source}_bl4_codes")(set())
+    assert {(c["code"], c["expired"]) for c in codes} == {(B, False), (A, False)}
+
+
+def _host_owned_output(monkeypatch, tmp_path, chown):
+    primary = [table([row()])]
+    isolated_main(monkeypatch, tmp_path, previous(), primary)
+    output = tmp_path / "data/shiftcodes.json"
+    real_stat = scraper.Path.stat
+    def fake_stat(self, *args, **kwargs):
+        result = real_stat(self, *args, **kwargs)
+        if self.absolute() == output.absolute():
+            fields = list(result)
+            fields[4], fields[5] = 4242, 4343
+            return os.stat_result(fields)
+        return result
+    monkeypatch.setattr(scraper.Path, "stat", fake_stat)
+    monkeypatch.setattr(scraper.os, "fchown", chown, raising=False)
+    primary[0]["codes"][0]["reward"] = "Updated Skin"
+    return output
+
+
+def test_round13_gate_namespace_chown_einval_warns_and_still_replaces(monkeypatch, tmp_path, caplog):
+    def invalid(path, uid, gid):
+        raise OSError(errno.EINVAL, "Invalid argument")
+    output = _host_owned_output(monkeypatch, tmp_path, invalid)
+    with caplog.at_level("WARNING"):
+        scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+    assert json.loads(output.read_text())[0]["codes"][0]["reward"] == "Updated Skin"
+    assert any("ownership" in record.getMessage().lower() for record in caplog.records)
+    assert not list(output.parent.glob(".shiftcodes.json.*.tmp"))
+
+
+def test_round13_gate_group_is_preserved_when_owner_cannot_be(monkeypatch, tmp_path, caplog):
+    calls = []
+    def owner_denied(path, uid, gid):
+        calls.append((uid, gid))
+        if uid != -1:
+            raise PermissionError(errno.EPERM, "Operation not permitted")
+    output = _host_owned_output(monkeypatch, tmp_path, owner_denied)
+    with caplog.at_level("WARNING"):
+        scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+    assert json.loads(output.read_text())[0]["codes"][0]["reward"] == "Updated Skin"
+    assert calls == [(4242, 4343), (-1, 4343)]
+    assert any("owner" in record.getMessage().lower() for record in caplog.records)
+
+
+def test_round13_gate_temp_mode_is_set_on_descriptor_not_swappable_path(monkeypatch, tmp_path):
+    """Directory owners can swap the closed temp path for a symlink; never chmod/chown by path."""
+    primary = [table([row()])]
+    isolated_main(monkeypatch, tmp_path, previous(), primary)
+    output = tmp_path / "data/shiftcodes.json"
+    output.chmod(0o640)
+    victim = tmp_path / "victim"
+    victim.write_text("secret")
+    victim.chmod(0o600)
+    real_write = scraper.tempfile.NamedTemporaryFile
+    class Swapping:
+        def __init__(self, *args, **kwargs):
+            self.handle = real_write(*args, **kwargs)
+        def __enter__(self):
+            return self.handle.__enter__()
+        def __exit__(self, *exc):
+            result = self.handle.__exit__(*exc)
+            Path(self.handle.name).unlink()
+            Path(self.handle.name).symlink_to(victim)  # race: swap after close
+            return result
+    monkeypatch.setattr(scraper.tempfile, "NamedTemporaryFile", Swapping)
+    primary[0]["codes"][0]["reward"] = "Updated Skin"
+    try:
+        scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+    except OSError:
+        pass
+    assert victim.stat().st_mode & 0o7777 == 0o600
+    assert victim.read_text() == "secret"
+
+
+@pytest.mark.parametrize("heading,expired", [
+    ("Upcoming and Expired SHiFT Codes", False), ("Expired & Upcoming Codes", False)])
+def test_round13_gate_upcoming_counts_as_active_status(heading, expired):
+    assert scraper.section_is_expired([heading]) is expired
+    assert scraper.section_is_expired(["Upcoming SHiFT Codes", "Expired SHiFT Codes"]) is False
+
+
+@pytest.mark.parametrize("uid,gid,expected_calls", [
+    (65534, 65534, []), (65534, 4343, [(-1, 4343)]), (4242, 65534, [(4242, -1)])])
+def test_round13_gate_overflow_ids_are_never_mirrored(monkeypatch, tmp_path, caplog, uid, gid, expected_calls):
+    """User-namespace overflow IDs are not the real owner; mirroring them hands the file to nobody."""
+    primary = [table([row()])]
+    isolated_main(monkeypatch, tmp_path, previous(), primary)
+    output = tmp_path / "data/shiftcodes.json"
+    real_stat = scraper.Path.stat
+    def fake_stat(self, *args, **kwargs):
+        result = real_stat(self, *args, **kwargs)
+        if self.absolute() == output.absolute():
+            fields = list(result)
+            fields[4], fields[5] = uid, gid
+            return os.stat_result(fields)
+        return result
+    calls = []
+    monkeypatch.setattr(scraper, "kernel_overflow_ids", lambda: (65534, 65534))
+    monkeypatch.setattr(scraper.Path, "stat", fake_stat)
+    monkeypatch.setattr(scraper.os, "fchown", lambda fd, u, g: calls.append((u, g)), raising=False)
+    primary[0]["codes"][0]["reward"] = "Updated Skin"
+    with caplog.at_level("WARNING"):
+        scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+    assert json.loads(output.read_text())[0]["codes"][0]["reward"] == "Updated Skin"
+    assert calls == expected_calls
+    assert any("ownership" in record.getMessage().lower() for record in caplog.records)
