@@ -96,8 +96,14 @@ publication credentials are needed.
   PC. PC emits `steam` and `epic`; Xbox emits `xbox`, PlayStation emits `Playstation`;
   generic sections emit `universal`. Explicit current platform sections outrank
   generic rows for the same game/code. Production configuration has no figure indices.
-  Broad multi-platform/all-platform headings remain generic; named single-platform
+  Broad headings covering all supported platforms remain generic; named specific
   headings provide the explicit classification, even under an all-platform article title.
+  Steam-only and Epic-only sections emit only their named storefront. An explicit
+  store qualifier wins the generic PC word (`PC (Steam)` means Steam only); plain
+  PC and Steam+Epic cover both stores. Recognized partial groups retain exactly
+  their members: Steam+Xbox does not add Epic/PlayStation, and PC+Xbox does not add
+  PlayStation. Internal groups use one shared expansion helper; public platforms
+  remain atomic strings. This adds no new platform classes such as Switch.
   This controls emitted platform mappings, not metadata evidence: generic universal
   rows still supply expiry/reward evidence to the selected platforms, without
   emitting a stale `universal` tuple. Platform-specific source evidence stays scoped
@@ -118,14 +124,28 @@ publication credentials are needed.
 - Archive reconciliation compares ISO **timestamps** chronologically in UTC, not
   lexically. Both `T` and space separators, `Z`/numeric offsets, and datetime objects
   are supported; timezone-free timestamps explicitly mean UTC. The exact winning
-  raw value is retained, with the first input winning equal-instant ties. Meaningful
-  unparseable legacy text is a deterministic lexical fallback only if no timestamp
+  raw value is retained, with the first input winning equal-instant ties.
+  Historical archive evidence takes priority; on cold discovery, all scopes of a
+  game/code share the earliest archive across its valid current source evidence.
+  Meaningful unparseable legacy text is a deterministic lexical fallback only if no timestamp
   parses; blank/`Unknown`/`???` values provide no archive. Date-only, relative or
   ambiguous archive text is not guessed or passed through expiry end-of-day rules.
 - BL4 supplements work without a MentalMars table. Matching records remain available
   for metadata improvement. IGN section-wide expired labels and reward cells are
-  parsed; Polygon does not import expired-section fallback lists as active. xsmash's
-  seventh `createDate` argument is subtracted as an hours offset, matching its helper.
+  parsed; Polygon does not import generic expired-section fallback lists as active.
+  IGN and Polygon preserve recognized platform scope from owned code-section headings
+  before merging repeated candidates: identity is code plus expanded scope, not code
+  alone. Main carries those scopes into separate source tables, so an expired Xbox
+  occurrence cannot expire a primary Steam/Epic sibling. Explicitly scoped Polygon
+  expired sections retain their positive expiration evidence for those platforms.
+  Named code headings, `Codes for Steam` forms and bounded platform-only subsections
+  of supported code lists use the same classifier; unrelated sections remain excluded.
+  Generic candidate rows retain their existing four-field shape; named/grouped rows
+  may carry an internal optional `platform` annotation, never additional public-v2
+  fields. Legacy caller exclusion sets remain per-code; main still requests all
+  candidates for metadata merging. xsmash has no platform evidence and remains
+  universal. Its seventh `createDate` argument is subtracted as an hours offset,
+  matching its helper.
   Polygon and IGN list items use only their own text and strikes, excluding nested
   items; nested child codes are parsed separately with their own reward/status.
   Discovery is positively bounded: Polygon uses its anchored code section inside

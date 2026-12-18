@@ -1650,6 +1650,215 @@ def test_mentalmars_inline_code_markup_preserves_literal_text_and_reward_spacing
     assert result[0]["meta"]["newcodecount"] == int(valid)
 
 
+def scoped_source_main(monkeypatch, tmp_path, *, primary="", ign="", polygon="", baseline=None):
+    """Exercise real source classification and main with only offline HTML responses."""
+    pages = {page["sourceURL"]: mentalmars_document(
+        "<article><h1>" + page["game"] + " SHiFT Codes</h1>"
+        + (primary if page["game"] == "Borderlands 4" else "") + "</article>", url=page["sourceURL"])
+        for page in scraper.webpages}
+    pages["https://www.polygon.com/borderlands-4-active-shift-codes-redeem/"] = supplement_page("polygon", polygon)
+    pages["https://www.ign.com/wikis/borderlands-4/Borderlands_4_SHiFT_Codes"] = supplement_page("ign", ign)
+    pages["https://xsmashx88x.github.io/bl4shiftcodes/"] = "<script>const GOLD_KEYS_DATA = []; const SKINS_DATA = [];</script>"
+    seen = []
+    def fetch(url):
+        seen.append(url)
+        return SimpleNamespace(content=pages[url].encode(), text=pages[url], status_code=200, url=url)
+    monkeypatch.setattr(scraper, "fetch_source_page", fetch)
+    monkeypatch.setattr(scraper.requests, "get", Mock(side_effect=AssertionError("network forbidden")))
+    monkeypatch.setattr(scraper, "Github", Mock(side_effect=AssertionError("publication forbidden")))
+    output = tmp_path / "codes.json"
+    output.write_text(json.dumps(baseline if baseline is not None else previous()))
+    monkeypatch.setattr(scraper, "SHIFTCODESJSONPATH", str(output))
+    scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+    assert len(seen) == len(set(seen)) == 9
+    return json.loads(output.read_text())
+
+
+def scope_section(heading, reward, *, kind="li", struck=False, anchor=False):
+    code = f"<s>{A}</s>" if struck else A
+    title = f"<h2{' id=\"all-borderlands-4-shift-codes\"' if anchor else ''}>{heading}</h2>"
+    if kind == "li":
+        return title + f"<ul><li>{code} ({reward})</li></ul>"
+    return title + f"<table><tr><th>SHiFT Code</th><th>Reward</th></tr><tr><td>{code}</td><td>{reward}</td></tr></table>"
+
+
+@pytest.mark.parametrize("source,kind", [("ign", "li"), ("ign", "tr"), ("polygon", "li")])
+@pytest.mark.parametrize("primary_pc", [False, True])
+def test_real_secondary_expired_xbox_context_never_expires_pc_or_becomes_universal(monkeypatch, tmp_path, source, primary_pc, kind):
+    primary = scope_section("PC SHiFT Codes", "PC Skin", kind="tr") if primary_pc else ""
+    body = scope_section("Expired Xbox SHiFT Codes", "Xbox Skin", kind=kind, anchor=True)
+    result = scoped_source_main(monkeypatch, tmp_path, primary=primary, **{source: body})
+    byplatform = {entry["platform"]: entry for entry in result[0]["codes"]}
+    assert set(byplatform) == ({"steam", "epic", "xbox"} if primary_pc else {"xbox"})
+    assert byplatform["xbox"]["expired"] is True
+    assert byplatform["xbox"]["reward"] == "Xbox Skin"
+    assert source in byplatform["xbox"]["link"]
+    if primary_pc:
+        assert all(not byplatform[platform]["expired"] and byplatform[platform]["reward"] == "PC Skin"
+                   and "mentalmars.com" in byplatform[platform]["link"] for platform in ("steam", "epic"))
+    assert all(set(entry) == {"code", "type", "game", "platform", "reward", "archived", "expires", "expired", "link"}
+               for entry in byplatform.values())
+
+
+@pytest.mark.parametrize("source", ["ign", "polygon"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_real_secondary_duplicate_code_is_merged_only_within_owned_platform_scope(monkeypatch, tmp_path, source, reverse):
+    pc = scope_section("Active PC SHiFT Codes", "PC Skin", anchor=True)
+    xbox = scope_section("Active Xbox SHiFT Codes", "Xbox Skin", struck=True)
+    body = xbox + pc if reverse else pc + xbox
+    response(monkeypatch, supplement_page(source, body))
+    parse = getattr(scraper, "scrape_" + source + "_bl4_codes")
+    candidates = parse(set())
+    assert len(candidates) == 2
+    assert parse({A}) == []  # Legacy exclusion remains per-code, not per-scope.
+    result = scoped_source_main(monkeypatch, tmp_path, **{source: body})
+    byplatform = {entry["platform"]: entry for entry in result[0]["codes"]}
+    assert set(byplatform) == {"steam", "epic", "xbox"}
+    assert all((byplatform[platform]["expired"], byplatform[platform]["reward"]) == (False, "PC Skin")
+               for platform in ("steam", "epic"))
+    assert (byplatform["xbox"]["expired"], byplatform["xbox"]["reward"]) == (True, "Xbox Skin")
+
+
+@pytest.mark.parametrize("source", ["primary", "ign", "polygon"])
+@pytest.mark.parametrize("label,expected", [
+    ("Steam", {"steam"}), ("Epic", {"epic"}),
+    ("PC (Steam)", {"steam"}), ("PC (Epic)", {"epic"}),
+    ("Steam + Epic", {"steam", "epic"}), ("Steam and Xbox", {"steam", "xbox"}),
+    ("PC + Xbox", {"steam", "epic", "xbox"}),
+    ("Xbox", {"xbox"}), ("PlayStation", {"Playstation"}), ("PC", {"steam", "epic"})])
+def test_owned_platform_heading_emits_exact_store_or_partial_group(monkeypatch, tmp_path, source, label, expected):
+    body = scope_section(label + " SHiFT Codes", "Scoped Skin", kind="tr" if source == "primary" else "li", anchor=True)
+    result = scoped_source_main(monkeypatch, tmp_path, **{source: body})
+    assert {entry["platform"] for entry in result[0]["codes"]} == expected
+    assert all(isinstance(entry["platform"], str) and set(entry) == {
+        "code", "type", "game", "platform", "reward", "archived", "expires", "expired", "link"}
+        for entry in result[0]["codes"])
+
+
+@pytest.mark.parametrize("source", ["ign", "polygon"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_owned_active_steam_and_expired_xbox_occurrences_stay_independent_through_main(monkeypatch, tmp_path, source, reverse):
+    steam = scope_section("Active Steam SHiFT Codes", "Steam Skin", anchor=True)
+    xbox = scope_section("Expired Xbox SHiFT Codes", "Xbox Skin")
+    body = xbox + steam if reverse else steam + xbox
+    prior = None
+    for run in range(2):
+        output = scoped_source_main(monkeypatch, tmp_path, baseline=prior, **{source: body})
+        entries = {entry["platform"]: entry for entry in output[0]["codes"]}
+        assert set(entries) == {"steam", "xbox"}
+        assert (entries["steam"]["expired"], entries["steam"]["reward"]) == (False, "Steam Skin")
+        assert (entries["xbox"]["expired"], entries["xbox"]["reward"]) == (True, "Xbox Skin")
+        assert output[0]["meta"]["newcodecount"] == (1 if run == 0 else 0)
+        prior = output
+
+
+@pytest.mark.parametrize("store,expected", [("Steam", {"steam"}), ("Epic", {"epic"}), ("PC (Steam)", {"steam"})])
+def test_dedicated_store_child_outranks_generic_all_platform_title(monkeypatch, tmp_path, store, expected):
+    body = ("<h1>Borderlands 4 SHiFT Codes for PC, Xbox and PlayStation</h1>"
+            + scope_section("Permanent Codes", "Generic Skin", kind="tr")
+            + scope_section("Permanent Codes", "Other Skin", kind="tr").replace(A, B)
+            + scope_section(store + " SHiFT Codes", "Store Skin", kind="tr"))
+    output = scoped_source_main(monkeypatch, tmp_path, primary=body)
+    assert {entry["platform"] for entry in output[0]["codes"] if entry["code"] == A} == expected
+    assert {entry["platform"] for entry in output[0]["codes"] if entry["code"] == B} == {"universal"}
+
+
+@pytest.mark.parametrize("label,expected", [("Steam + Xbox", {"steam", "xbox"}), ("PC + Xbox", {"steam", "epic", "xbox"})])
+def test_actual_group_heading_confirms_flat_named_scopes_without_consuming_supported_audit_lineage(monkeypatch, label, expected):
+    catalog = json.loads((Path(scraper.__file__).parent / "audit-platform-repairs.json").read_text())
+    group = next(group for group in catalog["repairs"] if set(group["replacement_platforms"]) == {"steam", "epic"}
+                 and group["invalid_history"][0]["platform"] == "xbox")
+    page = next(page for page in scraper.webpages if page["game"] == group["game"])
+    html = "<article><h1>" + group["game"] + " SHiFT Codes</h1>" + scope_section(label + " SHiFT Codes", "Scoped Skin", kind="tr").replace(A, group["code"]) + "</article>"
+    response(monkeypatch, mentalmars_document(html, url=page["sourceURL"]))
+    tables = [scraper.scrape_codes(page)]
+    pair = (group["game"], group["code"])
+    assert scraper.current_named_platforms(tables).get(pair, set()) == expected
+    old = dict(row(group["code"]), type="shift", game=group["game"], **group["invalid_history"][0])
+    prior = previous(old)
+    output = scraper.generateAutoshiftJSON(tables, prior, True)
+    scraper.carry_forward_previous_codes(output, prior, True, platform_mappings=scraper.authoritative_platforms(tables))
+    assert {entry["platform"] for entry in output[0]["codes"]} == expected
+    assert output[0]["meta"]["newcodecount"] == 0
+    assert all(entry["archived"] == old["archived"] for entry in output[0]["codes"])
+
+
+@pytest.mark.parametrize("source", ["ign", "polygon"])
+@pytest.mark.parametrize("style", ["postfix", "subsection"])
+@pytest.mark.parametrize("label,expected", [("Steam", {"steam"}), ("PC (Steam)", {"steam"}), ("Steam + Xbox", {"steam", "xbox"})])
+def test_owned_store_scope_survives_postfix_and_bounded_platform_subsection(monkeypatch, tmp_path, source, style, label, expected):
+    if style == "postfix":
+        body = scope_section("Active SHiFT Codes for " + label, "Scoped Skin", anchor=True)
+    else:
+        body = ("<h2 id='all-borderlands-4-shift-codes'>All Active Borderlands 4 SHiFT Codes</h2>"
+                + "<h3>" + label + "</h3><ul><li>" + A + " (Scoped Skin)</li></ul>")
+    result = scoped_source_main(monkeypatch, tmp_path, **{source: body})
+    assert {entry["platform"] for entry in result[0]["codes"]} == expected
+
+
+# Post-GREEN compatibility guards: these are not claimed as regression REDs.
+@pytest.mark.parametrize("source", ["ign", "polygon"])
+@pytest.mark.parametrize("label,blocked", [("Steam + Xbox", {"steam", "xbox"}),
+                                         ("PC + Xbox", {"steam", "epic", "xbox"}),
+                                         ("Steam + Epic", {"steam", "epic"})])
+def test_group_expiry_applies_only_to_its_expanded_atoms_guard(monkeypatch, tmp_path, source, label, blocked):
+    primary = scope_section("PC SHiFT Codes", "PC Skin", kind="tr")
+    result = scoped_source_main(monkeypatch, tmp_path, primary=primary,
+                                **{source: scope_section("Expired " + label + " SHiFT Codes", "Scoped Skin", anchor=True)})
+    byplatform = {entry["platform"]: entry for entry in result[0]["codes"]}
+    assert set(byplatform) == {"steam", "epic"} | blocked
+    assert {platform for platform, entry in byplatform.items() if entry["expired"]} == blocked
+
+
+@pytest.mark.parametrize("source", ["ign", "polygon"])
+def test_generic_secondary_row_shape_and_code_exclusion_remain_compatible_guard(monkeypatch, source):
+    body = scope_section("All Active Borderlands 4 SHiFT Codes", "Generic Skin", anchor=True)
+    response(monkeypatch, supplement_page(source, body))
+    parse = getattr(scraper, "scrape_" + source + "_bl4_codes")
+    assert parse(set()) == [dict(code=A, reward="Generic Skin", expires="Unknown", expired=False)]
+    assert parse({A}) == []
+
+
+@pytest.mark.parametrize("source", ["ign", "polygon"])
+def test_pc_alias_and_both_named_storefronts_share_one_candidate_scope_guard(monkeypatch, source):
+    body = (scope_section("Active PC SHiFT Codes", "Unknown", anchor=True)
+            + scope_section("Expired Steam + Epic SHiFT Codes", "Store Skin"))
+    response(monkeypatch, supplement_page(source, body))
+    candidates = getattr(scraper, "scrape_" + source + "_bl4_codes")(set())
+    assert len(candidates) == 1
+    assert candidates[0]["reward"] == "Store Skin" and candidates[0]["expired"] is True
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("as_datetime", [False, True])
+@pytest.mark.parametrize("prior_archive", [None, "2026-12-18T20:00:00Z"])
+def test_cold_multiscope_archive_is_game_code_wide_and_warm_records_are_identical(reverse, as_datetime, prior_archive):
+    steam_time = "2026-12-17T20:00:00Z"
+    xbox_time = "2026-12-17T20:00:01Z"
+    if as_datetime:
+        steam_time = datetime.fromisoformat(steam_time)
+        xbox_time = datetime.fromisoformat(xbox_time)
+    steam = dict(table([dict(row(), reward="Steam Skin")], "steam", platform_authoritative=True, platform_explicit=True), archived=steam_time)
+    xbox = dict(table([dict(row(), reward="Xbox Skin", expired=True)], "xbox", platform_authoritative=True, platform_explicit=True), archived=xbox_time)
+    invalid = dict(table([row("not-a-valid-code")]), archived="1900-01-01T00:00:00Z")
+    tables = [[xbox, steam, invalid] if reverse else [steam, xbox, invalid]]
+    baseline = previous() if prior_archive is None else previous(dict(
+        row(), type="shift", game="Borderlands 4", platform="Playstation", archived=prior_archive, link="history"))
+    original_tables, original_history = copy.deepcopy(tables), copy.deepcopy(baseline)
+    first = scraper.generateAutoshiftJSON(tables, baseline, True)
+    expected = steam_time if prior_archive is None else prior_archive
+    assert {entry["platform"] for entry in first[0]["codes"]} == {"steam", "xbox"}
+    assert [entry["archived"] for entry in first[0]["codes"]] == [expected, expected]
+    if as_datetime and prior_archive is None:
+        assert all(entry["archived"] is steam_time for entry in first[0]["codes"])
+    assert first[0]["meta"]["newcodecount"] == (1 if prior_archive is None else 0)
+    first_snapshot = copy.deepcopy(first)
+    warm = scraper.generateAutoshiftJSON(tables, first, True)
+    assert warm[0]["codes"] == first[0]["codes"]
+    assert warm[0]["meta"]["newcodecount"] == 0
+    assert first == first_snapshot and tables == original_tables and baseline == original_history
+
+
 def test_direct_cells_strikes_no_tbody(monkeypatch):
     response(monkeypatch, f"""<figure><table>
       <tr><th>SHiFT Code</th><th>Reward</th><th>Expire Date</th></tr>

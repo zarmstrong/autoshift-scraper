@@ -208,16 +208,27 @@ def section_headings(tag, root=None):
 
 
 def heading_platform(text):
-    labels = []
-    if re.search(r"\b(pc|steam|epic)\b", text, re.I):
+    # A named storefront is more specific than the incidental generic PC word.
+    labels = [store for store in ("steam", "epic") if re.search(r"\b" + store + r"\b", text, re.I)]
+    if not labels and re.search(r"\bpc\b", text, re.I):
         labels.append("pc")
     if re.search(r"\bxbox\b", text, re.I):
         labels.append("xbox")
     if re.search(r"\b(playstation|ps[345])\b", text, re.I):
         labels.append("Playstation")
-    if re.search(r"\b(universal|all platforms)\b", text, re.I) or len(labels) > 1:
+    if re.search(r"\b(universal|all platforms)\b", text, re.I):
         return "universal"
-    return labels[0] if labels else None
+    if not labels:
+        return None
+    atoms = expanded_platforms(tuple(labels))
+    if set(atoms) == {"steam", "epic", "xbox", "Playstation"}:
+        return "universal"  # Broad all-platform title, not a dedicated section.
+    return labels[0] if len(labels) == 1 else atoms
+
+
+def section_platform(headings):
+    """Use the nearest recognized platform context, never a broader title first."""
+    return next((scope for heading in headings if (scope := heading_platform(heading))), None)
 
 
 def mentioned_games(text):
@@ -293,10 +304,10 @@ def scrape_codes(webpage):
         if reason:
             _L.info(" Skipped table %d [%s]: %s", index, context, reason)
             continue
-        platform = next((p for h in headings if (p := heading_platform(h))), None)
+        platform = section_platform(headings)
         # Broad all-platform context is generic evidence, not a dedicated
         # single-platform section; it must not tie with PC/console headings.
-        explicit = platform not in (None, "universal")
+        explicit = platform is not None and expanded_platforms(platform) != ("universal",)
         if platform is None:
             platform = heading_platform(" ".join(headers))
         # Compatibility for small heading-free legacy callers only. Production
@@ -395,12 +406,19 @@ def getPreviousCodeArchived(new_code, new_game, previous_codes):
 
 
 def expanded_platforms(platform):
-    return ("steam", "epic") if platform == "pc" else (platform,)
+    """Canonical flat atoms for a legacy scalar alias or bounded internal group."""
+    scopes = platform if isinstance(platform, (tuple, list, set, frozenset)) else (platform,)
+    atoms = {atom for scope in scopes for atom in (("steam", "epic") if scope == "pc" else (scope,))}
+    if "universal" in atoms:
+        return ("universal",)
+    order = {name: index for index, name in enumerate(("steam", "epic", "xbox", "Playstation"))}
+    return tuple(sorted(atoms, key=lambda atom: (order.get(atom, len(order)), str(atom))))
 
 
 def metadata_applies_to_platform(scope, platform):
     """Universal evidence or overlapping actual platforms, including PC expansion."""
-    return scope == "universal" or bool(set(expanded_platforms(scope)) & set(expanded_platforms(platform)))
+    scopes = expanded_platforms(scope)
+    return "universal" in scopes or bool(set(scopes) & set(expanded_platforms(platform)))
 
 
 def load_platform_repairs():
@@ -428,10 +446,11 @@ def current_named_platforms(website_code_tables):
     confirmed = {}
     for tables in website_code_tables:
         for table in tables:
-            if table.get("platform") in {"pc", "steam", "epic", "xbox", "Playstation"}:
+            scopes = set(expanded_platforms(table.get("platform"))) & {"steam", "epic", "xbox", "Playstation"}
+            if scopes:
                 for row in table.get("codes", []):
                     if code := canonical_code(row.get("code")):
-                        confirmed.setdefault((table.get("game"), code), set()).update(expanded_platforms(table["platform"]))
+                        confirmed.setdefault((table.get("game"), code), set()).update(scopes)
     return confirmed
 
 
@@ -574,8 +593,9 @@ def generateAutoshiftJSON(website_code_tables, previous_codes, include_expired, 
                 current = dict(raw, code=code, link=table.get("sourceURL"), archived=table.get("archived"))
                 evidence.setdefault((game, code), []).append((table.get("platform"), current))
                 pair = (game, code)
-                targets = expanded_platforms(table.get("platform"))
-                if table.get("platform") == "universal":
+                source_scope = expanded_platforms(table.get("platform"))
+                targets = source_scope
+                if source_scope == ("universal",):
                     known = known_scopes.get(pair, set())
                     preferred = authority.get(pair, {"universal"})
                     targets = known | (preferred - {"universal"}) if known else preferred
@@ -585,7 +605,7 @@ def generateAutoshiftJSON(website_code_tables, previous_codes, include_expired, 
                                    game, code, sorted(targets, key=str))
                         projected.add(pair)
                 for platform in sorted(targets, key=str) if isinstance(targets, set) else targets:
-                    if (table.get("platform") != "universal" and pair in authority
+                    if (source_scope != ("universal",) and pair in authority
                             and platform not in authority[pair] and platform not in known_scopes.get(pair, set())):
                         continue
                     grouped.setdefault((game, code, platform), []).append(current)
@@ -602,6 +622,8 @@ def generateAutoshiftJSON(website_code_tables, previous_codes, include_expired, 
                           if metadata_applies_to_platform(entry.get("platform"), platform)]
         metadata = merge_metadata(applicable + prior_metadata)
         archived = earliest_archive(e["archived"] for e in prior if e.get("archived"))
+        if archived is None:
+            archived = earliest_archive(candidate.get("archived") for _, candidate in evidence[(game, code)])
         if not prior and (include_expired or not metadata["expired"]):
             new_pairs.add((game, code))
         autoshiftcodes.append(dict(code=code, type="shift", game=game, platform=platform,
@@ -800,12 +822,18 @@ def setup_argparser():
 
 
 def merge_candidate_rows(rows):
-    """Merge repeated secondary rows only after inspecting all their metadata."""
+    """Merge metadata only within game-independent code/scope candidate identity."""
     groups = {}
     for row in rows:
-        groups.setdefault(row["code"], []).append(row)
-    return [dict(code=code, **{k: v for k, v in merge_metadata(group).items() if k != "link"})
-            for code, group in groups.items()]
+        scope = expanded_platforms(row.get("platform", "universal"))
+        groups.setdefault((row["code"], scope), []).append(row)
+    merged = []
+    for (code, scope), group in groups.items():
+        candidate = dict(code=code, **{k: v for k, v in merge_metadata(group).items() if k != "link"})
+        if scope != ("universal",):
+            candidate["platform"] = group[0]["platform"]
+        merged.append(candidate)
+    return merged
 
 
 def list_item_own_content(item):
@@ -819,10 +847,13 @@ def list_item_own_content(item):
 def bl4_code_list_heading(text):
     """Positive code-list labels, not instructions merely mentioning SHiFT codes."""
     text = re.sub(r"\b(?:borderlands\s*4|bl4)\b", "", text, flags=re.I)
+    text = re.sub(r"[,/+&()]|\band\b", " ", text, flags=re.I)
     text = " ".join(text.split())
+    platforms = r"(?:pc|steam|epic(?:\s+games(?:\s+store)?)?|xbox|playstation|ps[345])"
     return re.fullmatch(
         r"(?:(?:all|active|expired|not|never|no longer|other|current|new|bonus|cosmetic|cosmetics|"
-        r"permanent|shift|pc|xbox|playstation|20\d{2})\s+)*codes(?:\s+and\s+rewards)?", text, re.I) is not None
+        r"permanent|shift|" + platforms + r"|20\d{2})\s+)*codes(?:\s+rewards)?"
+        r"(?:\s+for\s+" + platforms + r"(?:\s+" + platforms + r")*)?", text, re.I) is not None
 
 
 def bl4_code_section_headings(node, root, context):
@@ -846,7 +877,8 @@ def bl4_code_section_headings(node, root, context):
                 return None
             listed = True
         elif not bl4_code_list_heading(text) and not re.fullmatch(
-                r"(?:20\d{2}|bonus|cosmetics?)(?:\s+(?:20\d{2}|bonus|cosmetics?))*", text, re.I):
+                r"(?:20\d{2}|bonus|cosmetics?)(?:\s+(?:20\d{2}|bonus|cosmetics?))*", text, re.I) and not (
+                    heading_platform(text) is not None and bl4_code_list_heading(text + " Codes")):
             return None
         headings.append(text)
         level = current
@@ -875,7 +907,8 @@ def scrape_polygon_bl4_codes(existing_codes_set):
             if headings is None:
                 continue
             # No broad retry scan just because an active list was all duplicates.
-            if section_is_expired(headings):
+            platform = section_platform(headings) or "universal"
+            if section_is_expired(headings) and expanded_platforms(platform) == ("universal",):
                 continue
             if any((games := mentioned_games(h)) and "Borderlands 4" not in games for h in headings):
                 continue
@@ -888,8 +921,12 @@ def scrape_polygon_bl4_codes(existing_codes_set):
                 code = match.upper()
                 if code in existing_codes_set:
                     continue
-                codes.append(dict(code=code, reward=rm.group(1).strip() if rm else "Unknown",
-                                  expires="Unknown", expired=content.find(["s", "del", "strike"]) is not None or explicitly_expired(text)))
+                candidate = dict(code=code, reward=rm.group(1).strip() if rm else "Unknown",
+                                 expires="Unknown", expired=content.find(["s", "del", "strike"]) is not None
+                                 or explicitly_expired(text) or section_is_expired(headings))
+                if expanded_platforms(platform) != ("universal",):
+                    candidate["platform"] = platform
+                codes.append(candidate)
         codes = merge_candidate_rows(codes)
         _L.info("Polygon BL4: %d candidate codes relative to other sources (not newly published codes)", len(codes))
         return codes
@@ -945,6 +982,7 @@ def scrape_ign_bl4_codes(existing_codes_set):
             if any((games := mentioned_games(h)) and "Borderlands 4" not in games for h in headings):
                 continue
             fields = {}
+            platform = section_platform(headings) or "universal"
             if node.name == "tr":
                 table = node.find_parent("table")
                 fields = remap_dict_keys(dict(zip(table_headers(table), (
@@ -959,6 +997,8 @@ def scrape_ign_bl4_codes(existing_codes_set):
                     continue
                 seen.add(code)
                 parsed = dict(code=code, reward=reward, expires=fields.get("expires") or "Unknown", expired=expired)
+                if expanded_platforms(platform) != ("universal",):
+                    parsed["platform"] = platform
                 parsed.update(expiry_metadata(parsed))
                 codes.append(parsed)
         codes = merge_candidate_rows(codes)
@@ -1217,9 +1257,14 @@ def main(args):
         _L.info("%s BL4: %d candidates relative to other sources, %d matching codes retained for metadata merge; not newly published counts",
                 name, len(observed - known_bl4), len(observed & known_bl4))
         known_bl4.update(observed)
-        code_tables.append([dict(game="Borderlands 4", platform="universal", sourceURL=url,
-                                 archived=datetime.now(timezone.utc), codes=rows,
-                                 platform_authoritative=True, platform_explicit=False)])
+        scoped_rows = {}
+        for row in rows:
+            scoped_rows.setdefault(row.get("platform", "universal"), []).append(row)
+        code_tables.append([dict(game="Borderlands 4", platform=scope, sourceURL=url,
+                                 archived=datetime.now(timezone.utc), codes=candidates,
+                                 platform_authoritative=True,
+                                 platform_explicit=expanded_platforms(scope) != ("universal",))
+                            for scope, candidates in scoped_rows.items()])
     codes_inc_expired = generateAutoshiftJSON(code_tables, previous_codes, True, repair_catalog=repairs)
     codes_excl_expired = generateAutoshiftJSON(code_tables, previous_codes, False, repair_catalog=repairs)
 
