@@ -1,0 +1,2089 @@
+{
+  "format_version": 1,
+  "audit_date": "2026-12-17",
+  "source_repository": "zarmstrong/autoshift-codes",
+  "source_commit": "15b49adc6c36af72d6d797d5ba24715fefb53f83",
+  "source_blob": "930fefcd2285158f6bfff5acd5c593b0ce1190eb",
+  "repairs": [
+    {
+      "game": "Borderlands 2",
+      "code": "53K3B-RTJJW-X93WT-ZT53J-6T99B",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "53K3B-RTJRX-T66TX-WX33J-6T99X",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "53KT3-KKXCW-FS6RS-56BJ3-KK9WK",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "53WJ3-6533K-XZBWJ-HJCBJ-BKXXS",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "53WJ3-6536R-TXFTR-CRBBJ-BKXTZ",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "5BK3T-CC3T5-FZJKT-9JCJ3-FRWR5",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "5BK3T-CC3X6-BXRJX-5RBJ3-FRWB3",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "5BW3B-F96CT-KXJFK-TB3B3-39BWZ",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "5BWBT-RX5ZH-FJBJB-JBTJT-CRBWX",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "5BWT3-3HZKX-T6X3R-5XB3J-KHTT6",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "5BWT3-3HZST-X9T5J-9TC3J-KHT9R",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "5J5TT-55W5Z-TJ6TS-TJT3B-KJ9FX",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "steam",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        },
+        {
+          "platform": "epic",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "5JKJ3-W5BX9-6TKZC-ST5BJ-Z53R9",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "5JWTB-SJHCR-JR6J6-CRT33-F5RKW",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "5JWTB-SJHHJ-RS3K3-HJW33-F5RT9",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "5T5BB-FHZCX-TXRJX-CRTJJ-FX3J3",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "5T5BB-FHZHT-XZJKT-HJWJJ-FX3X5",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "5TKTB-W3J9R-TK5CX-5XT33-ZBBWW",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "C353B-F69CX-JFR3X-WFJ3J-5RF5F",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "C353B-F69HT-RHJ5T-ZBK3J-5RFB9",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "C35J3-5XSSK-SH6RH-K63TB-39S53",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "C35JB-R9WSH-XBBJT-JJ33B-F3WFB",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "C35TB-TCCCZ-3J6BS-BTBTJ-J6RZS",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "steam",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        },
+        {
+          "platform": "epic",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "C3CTJ-XJ6HZ-FJTTJ-JBBBJ-3WTJZ",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "C3KBB-5CZWF-T6RJ6-5RBBJ-KF6SC",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "C3KBB-5CZZB-X9JK3-9JCBJ-KF6TC",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "C3WTT-ZRTTK-FZTK3-STWBT-JZFRC",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "C3WTT-ZRTXR-BXXJ6-KXTBT-JZFHC",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "CBCJB-K9WHH-63JTJ-B3JJB-HT533",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "CBK33-C63TK-F9JW3-HJ5T3-H63WT",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "CBK33-C63XR-B6RT6-CR3T3-H635J",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "CBWJ3-6HRZS-6TJJ3-3BJBT-WH3TZ",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "CJC33-KHBCW-FHF6Z-C6JTB-F9395",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "CJW3J-KHXZH-63TTJ-T3J33-R5HXK",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "CJWJJ-HR5Z9-6JT3J-J3TBT-6TJ6K",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "CTW3T-36TWH-TTFTZ-BTJT3-RHRJ3",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "steam",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        },
+        {
+          "platform": "epic",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "K35T3-JC956-JXXBX-WXJTJ-HKF5J",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "K35T3-JC993-RZTCT-ZTKTJ-HKF5W",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "K35T3-X5HKR-3F6J6-WXBBJ-5BWTZ",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "K35T3-X5HSJ-6H3K3-ZTCBJ-5BWC5",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "K35TJ-6399H-XTBBT-33TJB-ZZ3BX",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "K3CB3-3JF99-RJ3JB-JJ3JJ-BT3RX",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "K3CJB-S3BJW-X9B5T-9BCBB-JH3ZH",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "K3CJB-S3BRX-T6F3X-5FBBB-JH3WR",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "K3CTT-SF6XT-B6JXK-TBJBT-9KZZJ",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "K3KTJ-3XCKH-3TFBZ-3JTJ3-RXR3B",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "steam",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        },
+        {
+          "platform": "epic",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "K3W3B-3TJJK-XSBCJ-HJ53J-B6C6R",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "K3W3B-3TJRR-TRFBR-CR33J-B6CTH",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "K3WBT-Z95HZ-FTT3J-BTTJB-ZFX63",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "K3WTT-TKRH9-X3BJT-BJTBT-KXTSB",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "KB5BJ-WCRZ9-6J33J-BBJ3T-XK96K",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "KB5TT-9WT3C-XZTKB-9T53B-RBT5Z",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "KB5TT-9WT6F-TXXJF-5X33B-RBTZS",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "KBCJ3-FCXWK-XZRXH-WFTBJ-RTXKK",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "KBKJB-S5FSZ-FTTTT-TJJJB-XC95X",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "KBKJT-SC5KH-BJ6JS-BTTTJ-TFXW6",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "steam",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        },
+        {
+          "platform": "epic",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "KBW3J-ZF5JT-JC59K-93KJT-3ZTKF",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "KJ53B-CXW5Z-TT63S-BJT3J-TB99R",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "steam",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        },
+        {
+          "platform": "epic",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "KJ53B-RRRSZ-F3TJJ-TJTT3-WBHT6",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "KJ53T-5S9C6-T6XJR-WRTBT-SSWH5",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "KJ53T-5S9H3-X9TKJ-ZJWBT-SSWKR",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "KJ53T-BX9WR-B6FB6-K6J3B-JRH9R",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "KJ53T-BX9ZJ-F9BC3-S3K3B-JRH9B",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "KT5BJ-36JJK-6S3CT-HJWBB-TZ9FX",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "KT5BJ-36JRR-3R6BX-CRTBB-TZ9T9",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "KT5J3-3WTT5-RS3WJ-S3WB3-JFHHW",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "KT5J3-3WTX6-JR6TR-K6TB3-JFHJR",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "KT5T3-HS6HZ-FBJT3-3TJT3-ZC5KH",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "KTKTT-ZSFWS-R3CHC-9BW33-3JW3H",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "W353B-9FXZZ-RBJ3J-BT3B3-JK9KH",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "W353B-J3BK9-69X5B-ZBKJJ-55BZS",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "W3CB3-RXRXB-TFBR5-BBT3T-F3KXS",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "W3KBT-XFKWH-JBRJH-JJBTB-T99HC",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "steam",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        },
+        {
+          "platform": "epic",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "W3KJB-H9CBW-XRBRW-JTBTJ-9JRXK",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "W3KJJ-KJXHZ-6JJBJ-3TT3T-33XBR",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "W3W3J-96HWX-TXRTR-5FT3B-35WK5",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "W3W3J-96HZT-XZJWJ-9BW3B-35WFW",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "WB5JJ-KX6HS-XBJBT-TBJJB-XW3S3",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "WBCJB-B3HHZ-RJJJJ-JJT3B-69XHK",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "WBK3T-BKW6T-TXTRK-JTTBT-C6BS5",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "WBKBJ-HFK5Z-BJ639-BTTJT-W33JH",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "steam",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        },
+        {
+          "platform": "epic",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "WBWT3-X5BRS-RJWS5-ZJ53B-XBX3F",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "WJCBJ-KFHKF-JXXJ6-K6BTJ-K9HRR",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "WJCBJ-KFHSB-RZTK3-S3CTJ-K9HXF",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "WT5T3-ZW956-TFFBX-56BJJ-T5HK3",
+      "replacement_platforms": [
+        "xbox"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "WT5T3-ZW993-XHBCT-93CJJ-T5HKR",
+      "replacement_platforms": [
+        "Playstation"
+      ],
+      "invalid_history": [
+        {
+          "platform": "universal",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "WTCTJ-J9CS9-RJJ33-T3J3B-BT9XH",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "WTKJ3-9JXZ9-6TJJB-33T3J-FRJC6",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands 2",
+      "code": "WTWJ3-TSXZS-FTJB3-3TTJJ-WBCT3",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-10-10 12:22:53.870422+00:00",
+          "link": "https://mentalmars.com/game-news/borderlands-2-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "555B3-ZHF9K-JXC33-JBJBT-BF6FS",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "59CJ3-CHTR6-JHKSK-SJ33B-WXRTX",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "steam",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        },
+        {
+          "platform": "epic",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "59KBB-95FSS-WRKRH-FJJJ3-KT6K6",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "steam",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        },
+        {
+          "platform": "epic",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "5C5JJ-WBTT6-36KB3-JBB3J-T6CF3",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "5C5JJ-WJRZ5-T6W33-TJJBT-JRJ9Z",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "5CC3J-6WCJ3-C333J-JBJ3J-J95RK",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "5CKBJ-BTFSC-TRCJB-3TBJB-X6J6Z",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "5CKTB-CCXZK-JXCJB-TJ3JT-H6KJX",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "5CKTB-CHTXR-RZBRB-TJ3JT-H6K59",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "5K5BB-9JZSK-TRC3B-3JBTJ-JX556",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "5W53J-TRR9K-JXWBJ-3JJJ3-SFWHK",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "5WCT3-55ZZ5-JRCJ3-T3JBT-BHHRJ",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "966BB-TXSKJ-JJJ3J-333J3-XK56J",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "steam",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        },
+        {
+          "platform": "epic",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "96FJT-WFZWJ-J3JJJ-BBT3B-XFKSW",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "steam",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        },
+        {
+          "platform": "epic",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "C5CJ3-JT33X-3FKTB-TJJBT-JWFKX",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "CC53J-RKRZC-BR5T3-TJBBT-HBW9S",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "CKCJB-FB9ZK-TF5TJ-J333J-WRWS3",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "CKKT3-K3SHK-3RK3B-3JB33-ZHRZJ",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "CSWTB-TZCZH-WFC6Z-633TT-SJ6JS",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "steam",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        },
+        {
+          "platform": "epic",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "CWCBJ-X6Z9W-36CBT-TT3B3-3RRXZ",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "HFFJT-6KZCT-3J333-TT3BB-XK6CS",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "steam",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        },
+        {
+          "platform": "epic",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "HFX3T-KWHCJ-BBJ3T-3JTJB-X3KTR",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "steam",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        },
+        {
+          "platform": "epic",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "K553B-ZW9ZC-J65TT-3TBJJ-9F66H",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "K5WTB-SS9ZK-BXKTT-BJ3JT-5BJCJ",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "KCCJ3-XCBX6-R9TFB-TB3J3-6C3WR",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "KCCJ3-XHCZ5-J6WBB-TB3J3-6C3WT",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "KCKJT-36SZW-JRCT3-J33TT-TFSBH",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "KK5B3-35SHK-3F53B-JBTBT-RCR3C",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "KK5BT-TKXZ5-JFCJT-TBBJJ-69RCX",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "KK5BT-TSTX6-RHBRT-TBBJJ-69RHH",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "KKC3T-B3ZSW-TRKJ3-3TB3T-XRBCB",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "KKWBB-5KJ6X-XSBF3-B3JT3-BWB6C",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "KKWBJ-6B5FJ-3JJBT-JBBJB-WWH6X",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "KW5TJ-X5SSW-B6CJ3-33TJB-RCRRX",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "SXFBT-39953-J33TT-3T333-KSHW6",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "steam",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        },
+        {
+          "platform": "epic",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "W5KBB-9K3XF-R9BFT-J3BBJ-BF9K9",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "W5KBB-9S5ZC-J6CBT-J3BBJ-BF9FB",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "W5WJ3-Z5XH5-TFK3T-BTJJB-CRBHC",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "WC5JJ-HTXSC-TFWJJ-BJBJJ-HXWXB",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "WC5JJ-HXTRF-XHTRJ-BJBJJ-HXW3F",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "WCCJB-JWJRF-FSB63-JJJ3T-WWSSJ",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "WCKTB-6999K-J6C3T-TJT33-CZCK5",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "WCW3J-KSSZC-BR5JB-JJTTB-XF9FZ",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "WKCTT-J99HC-BXKTJ-JJTB3-JK39J",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "WW53B-HXSSK-36WTB-TJ3JT-WFBT6",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "WWWTB-F36H5-J6KJ3-3BJ3T-WW9RS",
+      "replacement_platforms": [
+        "epic",
+        "steam"
+      ],
+      "invalid_history": [
+        {
+          "platform": "xbox",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "WWWTB-F63F6-R9JR3-3BJ3T-WW9XW",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "Playstation",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "ZFXJB-BCSKT-TT3J3-JJTB3-XB965",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "steam",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        },
+        {
+          "platform": "epic",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    },
+    {
+      "game": "Borderlands The Pre-Sequel",
+      "code": "ZXRTT-SKHCJ-B3TTT-JBTTT-JTRHH",
+      "replacement_platforms": [
+        "universal"
+      ],
+      "invalid_history": [
+        {
+          "platform": "steam",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        },
+        {
+          "platform": "epic",
+          "archived": "2025-09-13 01:40:24.750433+00:00",
+          "link": "https://mentalmars.com/game-news/bltps-golden-keys/"
+        }
+      ]
+    }
+  ]
+}

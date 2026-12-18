@@ -93,6 +93,14 @@ def test_parser_errors_are_not_fetch_retries(monkeypatch, name):
     sleep.assert_not_called()
 
 
+def empty_source_html(url):
+    # Owner Q4: successful empty pages need valid synthetic publisher identity,
+    # otherwise strict layout refusal masks the later source-fetch failure.
+    return (f"<html><head><link rel='canonical' href='{url}'></head><body class='postid-9001'>"
+            "<div id='gp-content'><article class='post-9001' itemtype='http://schema.org/Article'>"
+            "No new codes</article></div></body></html>").encode()
+
+
 @pytest.mark.parametrize("version", [None, "0.1", "1", "2"])
 @pytest.mark.parametrize("failed_source", ["mentalmars.com", "polygon.com", "ign.com", "github.io"])
 def test_main_never_publishes_after_unrecovered_fetch(monkeypatch, tmp_path, failed_source, version):
@@ -118,7 +126,7 @@ def test_main_never_publishes_after_unrecovered_fetch(monkeypatch, tmp_path, fai
             raise scraper.requests.ConnectionError("offline failure")
         response = scraper.requests.Response()
         response.status_code = 200
-        response._content = b"<html><body>No new codes</body></html>"
+        response._content = empty_source_html(url)
         response._content_consumed = True
         return response
 
@@ -195,7 +203,7 @@ def test_failed_scrape_keeps_migration_pending_for_next_success(monkeypatch, tmp
             raise scraper.requests.ConnectionError("offline failure")
         response = scraper.requests.Response()
         response.status_code = 200
-        response._content = b"<html><body>No new codes</body></html>"
+        response._content = empty_source_html(url)
         response._content_consumed = True
         return response
 

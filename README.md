@@ -85,6 +85,13 @@ publication credentials are needed.
   Tables and headings must belong to the same owning article: aside, navigation,
   footer and nested-article content cannot emit codes or classify the real article's
   tables. Excluded headings are ignored, not treated as section boundaries.
+  Production MentalMars URLs additionally require the publisher's unique body
+  `postid-N`, the single matching `article.post-N` directly under `div#gp-content`,
+  an Article itemtype, and one canonical URL equal to the requested source URL.
+  There is no first-article, schema-ranking or document-wide production fallback:
+  missing/ambiguous identity or an unsupported layout aborts the run before candidate
+  generation or any output/publication write. Custom non-MentalMars callers alone
+  retain the heading-free legacy root/positional compatibility. This adds no requests.
 - Section headings determine platforms, even when a reused column incorrectly says
   PC. PC emits `steam` and `epic`; Xbox emits `xbox`, PlayStation emits `Playstation`;
   generic sections emit `universal`. Explicit current platform sections outrank
@@ -95,6 +102,13 @@ publication credentials are needed.
   rows still supply expiry/reward evidence to the selected platforms, without
   emitting a stale `universal` tuple. Platform-specific source evidence stays scoped
   to its platform (Xbox-only metadata does not spread to an explicit PC sibling).
+  A current platform preference is **not a complete inventory** of historical scopes.
+  Weak universal fallback projects onto legitimate known historical scopes instead
+  of broadening past a known expired platform; explicit current named-platform rows
+  can extend coverage. New game/code pairs without history may remain universal.
+  Projection warnings identify the game/code and scopes requiring review before
+  broadening. Retained historical siblings can still receive current metadata scoped
+  to them; their expiration evidence never spills into an unrelated PC/console scope.
 - Output codes are uppercase, trimmed and strict five groups of five alphanumeric
   characters. Rows are merged before tuple deduplication (`game`, `code`, `platform`).
   MentalMars code cells concatenate inline text without inserting separators;
@@ -126,8 +140,8 @@ publication credentials are needed.
   section status, never overwritten by an unstruck row. MentalMars, IGN and Polygon
   use the nearest unambiguous Active/Expired/Not expired heading; mixed-status titles
   are neutral, and neutral year/cosmetic subheadings inherit their enclosing status.
-- Explicit expired sections/strikes (including MentalMars section headings),
-  previous expired flags (including manual marks),
+- Within applicable platform scopes, explicit expired sections/strikes (including
+  MentalMars section headings), previous expired flags (including manual marks),
   and past unambiguous dates are not undone by active-list appearances or `Unknown`.
   Conflicting concrete dates use the earliest expiration boundary; a concrete date
   outranks `Never`, which outranks ambiguous/unknown text. Conflicting known rewards
@@ -135,6 +149,16 @@ publication credentials are needed.
   Unknown rewards cannot replace known rewards. This conservative rule may retain
   expired status if a publisher later reissues a code: reactivation needs intentional
   maintainer review, not a weaker source's false flag.
+  Audited-invalid labels do not establish legitimate scope for universal projection.
+  An expired mark on a repaired nonoverlapping label produces an actionable WARNING
+  with game/code, old platform, archive/link lineage and replacement scopes; it is
+  **not** broadcast globally. Version 2 cannot express "universal except Xbox": if
+  preserving legitimate history leaves an active universal overlapping a blocked
+  specific platform, the run refuses with a manual-review error rather than erasing
+  history, reactivating a blocked platform or inventing exception-platform names.
+  The active-only carry-forward receives this run's inclusive merged records so an
+  older active row cannot resurrect a newly expired scope. Direct callers combining
+  the two views should likewise pass the inclusive rows as `current_records`.
 - Full English dates containing a year and ISO dates/timestamps are evaluated.
   Date-only values expire at the end of that UTC day; offset-free timestamps use UTC.
   `Sept 11`, `???` and `Dec 15, 2026 ?` remain ambiguous; no year/date is invented.
@@ -144,11 +168,27 @@ publication credentials are needed.
   positive expiration-flag evidence, then the reward source. `Unknown`/`???` expiry
   placeholders do not take over a known reward's origin. One link cannot represent every contributor to a
   merged record. Attribution retains MentalMars and names the BL4 contributors.
-- After successful fetching, absent game/code pairs carry forward. For pairs with
-  an authoritative mapping observed this run, stale platform variants are replaced,
-  not carried alongside corrected mappings. Missing pairs have no such authority;
-  a source miss cannot erase their history. Empty/parser-failure pages remain
-  best-effort, whereas any unrecovered **fetch** failure aborts output/publication.
+- After successful fetching, absent game/code pairs and unproven historical siblings
+  carry forward. Missing/empty platform sections, unknown layouts and supplement-only
+  fallback are not evidence that an old platform was invalid. Platform-repair deletion
+  authority comes only from the finite, owner-approved root `audit-platform-repairs.json` catalog:
+  159 audited mismatch rows, 156 distinct invalid lineage fingerprints in 138
+  game/code groups, all from Borderlands 2 / The Pre-Sequel. Its pinned provenance is
+  `zarmstrong/autoshift-codes` commit `15b49adc6c36af72d6d797d5ba24715fefb53f83`,
+  blob `930fefcd2285158f6bfff5acd5c593b0ce1190eb`, audited December 17, 2026.
+  Runtime checks a bounded regular-file read and a semantic digest covering every
+  approved fact, including provenance/completeness; missing/altered catalogs fail
+  closed before source/publication reads. Keep this root file beside the Python
+  module (the Dockerfile's existing `COPY .` includes it); it is not generated data.
+  Removal requires the exact game/code/platform **and archived/link lineage**, plus
+  current positive rows establishing all approved replacement platforms. Changed
+  fingerprints or current positive confirmation of an old platform preserve it.
+  A missing code/page cannot consume its history. The catalog is not a new source,
+  permanent code/platform blacklist, complete-inventory flag or second history store.
+  Archive/discovery/new-code identity still uses all history, including repaired
+  labels. Other missing supplemental containers remain best-effort with no unbounded
+  fallback; any unrecovered **fetch** failure or unsupported production MentalMars
+  identity aborts output/publication. The public version-2 record fields are unchanged.
 - Publication compares meaningful record fields, including corrected platform,
   reward, expiry, expired flag, archive history and link, independent of record order.
   Raw code spelling and duplicate counts remain significant so canonicalization and

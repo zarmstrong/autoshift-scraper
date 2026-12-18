@@ -395,7 +395,10 @@ def test_main_keeps_codes_when_a_source_returns_nothing(monkeypatch, tmp_path):
 # Source-fetch regressions use only fixture responses; never contact source sites.
 FETCH_CODE = "AAAAA-BBBBB-CCCCC-DDDDD-EEEEE"
 FETCH_HTML = f"""
-<main><article class='w-article'><h1>Borderlands 4 SHiFT Codes</h1><section id='article-body'>
+<!-- Owner Q4: synthetic publisher identity; every existing transport assertion retained. -->
+<html><head><link rel='canonical' href='https://mentalmars.com/game-news/borderlands-4-shift-codes/'></head>
+<body class='postid-9001'><main><div id='gp-content'>
+<article class='w-article post-9001' itemtype='http://schema.org/Article'><h1>Borderlands 4 SHiFT Codes</h1><section id='article-body'>
 <figure><table><thead><tr><th>SHiFT Code</th><th>Reward</th></tr></thead>
 <tbody><tr><td>{FETCH_CODE}</td><td>1 Golden Key</td></tr></tbody></table></figure>
 <h2 id="all-borderlands-4-shift-codes">All Borderlands 4 SHiFT codes</h2>
@@ -403,8 +406,9 @@ FETCH_HTML = f"""
 <!-- Review round 5: shared fetch fixture exposes each source's real content root. -->
 <div class='wiki-guide-content'><div class='wiki-page'><div class='wiki-html'>
 <h2>All Active Borderlands 4 SHiFT Codes</h2><ul><li>{FETCH_CODE} (1 Golden Key)</li></ul>
-</div></div></div></section></article></main>
+</div></div></div></section></article></div></main>
 <script>const GOLD_KEYS_DATA = [{{code: '{FETCH_CODE}', title: '1 Golden Key'}}];</script>
+</body></html>
 """
 SOURCE_SCRAPERS = [
     "scrape_codes", "scrape_polygon_bl4_codes", "scrape_ign_bl4_codes", "scrape_xsmash_codes"

@@ -17,11 +17,94 @@ B = "FFFFF-GGGGG-HHHHH-IIIII-JJJJJ"
 C = "KKKKK-LLLLL-MMMMM-NNNNN-OOOOO"
 
 
-def response(monkeypatch, html, *, source=None):
+def response(monkeypatch, html, *, source=None, primary=False):
     if source is not None:
         html = supplement_fragment(source, html)
+    if primary:
+        # Owner Q4: explicit fixture context, never a production parser fallback.
+        html = mentalmars_document(html)
     monkeypatch.setattr(scraper, "fetch_source_page", lambda url: SimpleNamespace(
         content=html.encode(), text=html, status_code=200))
+
+
+def mentalmars_document(owned_html, *, url=None, before="", after="", post_id="9001"):
+    """Owner Q4: explicit synthetic publisher metadata for owned inline excerpts."""
+    if "<article>" not in owned_html:
+        owned_html = "<article>" + owned_html + "</article>"
+    owned_html = owned_html.replace("<article>", f"<article class='post-{post_id}' itemtype='http://schema.org/Article'>", 1)
+    return (f"<html><head><link rel='canonical' href='{url or scraper.webpages[0]['sourceURL']}'></head>"
+            f"<body class='postid-{post_id}'><div id='gp-content'>" + before + owned_html + after + "</div></body></html>")
+
+
+@pytest.mark.parametrize("page", scraper.webpages, ids=lambda page: page["game"])
+def test_mentalmars_publisher_identity_beats_preceding_related_article(monkeypatch, page):
+    data = lambda code: f"<table><tr><th>SHiFT Code</th></tr><tr><td>{code}</td></tr></table>"
+    owned = f"<article><h1>{page['game']} SHiFT Codes</h1>" + data(A) + "</article>"
+    related = "<article class='related-card' itemtype='http://schema.org/Article'><h2>Expired Borderlands 99 PC Codes</h2>" + data(B) + "</article>"
+    response(monkeypatch, mentalmars_document(owned, url=page["sourceURL"], before=related))
+    observed = scraper.scrape_codes(page)
+    assert [(source["platform"], entry["code"], entry["expired"]) for source in observed for entry in source["codes"]] == [("universal", A, False)]
+
+
+@pytest.mark.parametrize("damage", ["missing-body", "missing-main", "missing-identity", "duplicate-body-identity",
+                                   "duplicate-article-identity", "canonical-mismatch", "missing-canonical",
+                                   "duplicate-canonical", "wrong-main-parent", "unknown-article-type"])
+def test_unsupported_production_mentalmars_identity_is_fatal_not_empty_success(monkeypatch, damage):
+    owned = f"<article><h1>Borderlands 4 SHiFT Codes</h1><table><tr><th>SHiFT Code</th></tr><tr><td>{A}</td></tr></table></article>"
+    html = mentalmars_document(owned)
+    if damage == "missing-body":
+        html = html.replace("<body class='postid-9001'>", "").replace("</body>", "")
+    elif damage == "missing-main":
+        html = html.replace("id='gp-content'", "id='unknown-main'")
+    elif damage == "missing-identity":
+        html = html.replace("postid-9001", "single-post")
+    elif damage == "duplicate-body-identity":
+        html = html.replace("postid-9001", "postid-9001 postid-9002")
+    elif damage == "duplicate-article-identity":
+        html = html.replace("</div>", "<article class='post-9001'></article></div>")
+    elif damage == "canonical-mismatch":
+        html = html.replace(scraper.webpages[0]["sourceURL"], scraper.webpages[1]["sourceURL"])
+    elif damage == "missing-canonical":
+        html = html.replace("rel='canonical'", "rel='unrelated'")
+    elif damage == "duplicate-canonical":
+        html = html.replace("</head>", f"<link rel='canonical' href='{scraper.webpages[0]['sourceURL']}'></head>")
+    elif damage == "wrong-main-parent":
+        html = html.replace("<article class='post-9001'", "<section><article class='post-9001'").replace("</article>", "</article></section>")
+    else:
+        html = html.replace("http://schema.org/Article", "http://schema.org/Unknown")
+    response(monkeypatch, html)
+    with pytest.raises(RuntimeError, match="Unsupported MentalMars article layout"):
+        scraper.scrape_codes(scraper.webpages[0])
+
+
+@pytest.mark.parametrize("publishing", [False, True])
+def test_strict_mentalmars_identity_failure_precedes_generation_and_all_writes(monkeypatch, tmp_path, publishing):
+    monkeypatch.chdir(tmp_path)
+    output = tmp_path / "shiftcodes.json"
+    baseline = previous(dict(row(), type="shift", game="Borderlands 4", platform="universal", archived="2018-01-01", link="history"))
+    output.write_text(json.dumps(baseline))
+    original = output.read_bytes()
+    monkeypatch.setattr(scraper, "SHIFTCODESJSONPATH", str(output))
+    fetch = Mock(return_value=SimpleNamespace(content=b"<article><h1>Unsupported publisher layout</h1></article>"))
+    monkeypatch.setattr(scraper, "fetch_source_page", fetch)
+    monkeypatch.setattr(scraper.requests, "get", Mock(side_effect=AssertionError("network forbidden")))
+    secondary = []
+    for name in ["scrape_polygon_bl4_codes", "scrape_ign_bl4_codes", "scrape_xsmash_codes"]:
+        parse = Mock(return_value=[])
+        secondary.append(parse)
+        monkeypatch.setattr(scraper, name, parse)
+    generate = Mock(wraps=scraper.generateAutoshiftJSON)
+    monkeypatch.setattr(scraper, "generateAutoshiftJSON", generate)
+    _, remote = fake_publisher(monkeypatch, baseline)
+    args = SimpleNamespace(user="unused", repo="unused", token="unused") if publishing else SimpleNamespace(user=None, repo=None, token=None)
+    with pytest.raises(RuntimeError, match="Unsupported MentalMars article layout"):
+        scraper.main(args)
+    assert fetch.call_count == 1
+    generate.assert_not_called()
+    for parse in secondary:
+        parse.assert_not_called()
+    remote.update_file.assert_not_called()
+    assert output.read_bytes() == original
 
 
 def table(codes, platform="universal", game="Borderlands 4", **extra):
@@ -75,7 +158,7 @@ def test_single_platform_section_outranks_broad_all_platform_article_title(monke
 def test_mentalmars_excluded_region_headings_do_not_classify_owned_tables(monkeypatch, region, heading, level):
     data = f"<table><tr><th>SHiFT Code</th><th>Reward</th></tr><tr><td>{A}</td><td>Key</td></tr></table>"
     def observed(extra):
-        response(monkeypatch, "<article><h1>Borderlands 4 SHiFT Codes</h1>" + extra + data + "</article>")
+        response(monkeypatch, "<article><h1>Borderlands 4 SHiFT Codes</h1>" + extra + data + "</article>", primary=True)
         return [(source["platform"], entry["code"], entry["expired"])
                 for source in scraper.scrape_codes(scraper.webpages[0]) for entry in source["codes"]]
     control = observed("")
@@ -88,7 +171,7 @@ def test_mentalmars_tables_in_excluded_regions_or_nested_articles_are_not_primar
     def data(code):
         return f"<table><tr><th>SHiFT Code</th><th>Reward</th></tr><tr><td>{code}</td><td>Key</td></tr></table>"
     response(monkeypatch, "<article><h1>Borderlands 4 SHiFT Codes</h1>"
-             + f"<{region}>" + data(B) + f"</{region}>" + data(A) + "</article>")
+             + f"<{region}>" + data(B) + f"</{region}>" + data(A) + "</article>", primary=True)
     tables = scraper.scrape_codes(scraper.webpages[0])
     assert [(source["platform"], entry["code"]) for source in tables for entry in source["codes"]] == [("universal", A)]
 
@@ -99,10 +182,18 @@ def test_mentalmars_owned_peer_headings_and_outside_root_boundaries_remain_separ
     response(monkeypatch, "<aside><h1>Expired Borderlands 3 PC SHiFT Codes</h1></aside>"
              "<article><h1>Borderlands 4 SHiFT Codes</h1><h2>Expired Codes</h2>" + data(A)
              + "<h2>Active Codes</h2>" + data(C) + "</article>"
-             "<article><h2>Expired Borderlands 3 PC SHiFT Codes</h2>" + data(B) + "</article>")
+             "<article><h2>Expired Borderlands 3 PC SHiFT Codes</h2>" + data(B) + "</article>", primary=True)
     tables = scraper.scrape_codes(scraper.webpages[0])
     assert [(source["platform"], entry["code"], entry["expired"]) for source in tables for entry in source["codes"]] == [
         ("universal", A, True), ("universal", C, False)]
+
+
+def test_production_identity_never_enables_legacy_positional_platform_inference(monkeypatch):
+    html = f"<article><table><tr><th>SHiFT Code</th></tr><tr><td>{A}</td></tr></table></article>"
+    response(monkeypatch, mentalmars_document(html))
+    page = dict(scraper.webpages[0], platform_ordered_tables=["xbox"])
+    tables = scraper.scrape_codes(page)
+    assert [(source["platform"], source["platform_authoritative"]) for source in tables] == [("universal", False)]
 
 
 def test_mentalmars_heading_free_legacy_platform_fallback_is_preserved(monkeypatch):
@@ -341,6 +432,193 @@ def test_invalid_remote_aborts_before_sources_or_local_writes(monkeypatch, tmp_p
     assert output.read_bytes() == original
 
 
+@pytest.mark.parametrize("mode", ["partial-pc", "empty", "supplement-only"])
+def test_partial_current_inventory_never_consumes_unproven_historical_siblings(monkeypatch, tmp_path, mode):
+    old = dict(row(), game="Borderlands 4", platform="xbox", type="shift",
+               reward="Xbox-only Skin", expires="2000-01-01", expired=True,
+               archived="2018-01-01T00:00:00+00:00", link="https://example.invalid/history")
+    baseline = previous(old)
+    primary = [table([dict(row(), reward="Unknown")], "pc", platform_authoritative=True,
+                     platform_explicit=True)] if mode == "partial-pc" else []
+    supplements = {"scrape_ign_bl4_codes": lambda existing: [dict(row(), reward="Unknown")]} if mode == "supplement-only" else None
+    for _ in range(3):
+        result = isolated_main(monkeypatch, tmp_path, baseline, primary, supplements)
+        assert [entry for entry in result[0]["codes"] if entry["platform"] == "xbox"] == [old]
+        assert result[0]["meta"]["newcodecount"] == 0
+        baseline = result
+
+
+@pytest.mark.parametrize("damage", ["missing", "malformed", "truncated", "altered", "oversized"])
+def test_invalid_repair_catalog_aborts_before_sources_and_writes(monkeypatch, tmp_path, damage):
+    isolated_main(monkeypatch, tmp_path, previous(), [])
+    output = tmp_path / "data/shiftcodes.json"
+    original = output.read_bytes()
+    catalog = tmp_path / "catalog.json"
+    facts = json.loads((Path(scraper.__file__).parent / "audit-platform-repairs.json").read_text())
+    if damage == "malformed":
+        catalog.write_text("not json")
+    elif damage == "oversized":
+        catalog.write_bytes(b" " * (256 * 1024 + 1))
+    elif damage != "missing":
+        if damage == "truncated":
+            facts["repairs"].pop()
+        else:
+            facts["repairs"][0]["invalid_history"][0]["archived"] = "changed lineage"
+        catalog.write_text(json.dumps(facts))
+    monkeypatch.setattr(scraper, "PLATFORM_REPAIR_CATALOG", catalog, raising=False)
+    fetch = Mock(return_value=[])
+    monkeypatch.setattr(scraper, "scrape_codes", fetch)
+    with pytest.raises(RuntimeError, match="repair catalog"):
+        scraper.main(SimpleNamespace(user=None, repo=None, token=None))
+    fetch.assert_not_called()
+    assert output.read_bytes() == original
+
+
+def test_only_exact_approved_lineages_are_removed_with_positive_replacement_rows():
+    catalog = json.loads((Path(scraper.__file__).parent / "audit-platform-repairs.json").read_text())
+    assert catalog["source_commit"] == "15b49adc6c36af72d6d797d5ba24715fefb53f83"
+    assert catalog["source_blob"] == "930fefcd2285158f6bfff5acd5c593b0ce1190eb"
+    assert len(catalog["repairs"]) == 138
+    assert sum(len(group["invalid_history"]) for group in catalog["repairs"]) == 156
+    for group in catalog["repairs"]:
+        prior = previous(*(dict(row(group["code"]), type="shift", game=group["game"], **lineage)
+                           for lineage in group["invalid_history"]))
+        original = copy.deepcopy(prior)
+        expected = set(group["replacement_platforms"])
+        platform = "pc" if expected == {"steam", "epic"} else next(iter(expected))
+        tables = [[table([row(group["code"])], platform, game=group["game"],
+                         platform_authoritative=True, platform_explicit=platform != "universal")]]
+        for _ in range(3):
+            output = scraper.generateAutoshiftJSON(tables, prior, True)
+            scraper.carry_forward_previous_codes(output, prior, True,
+                                                 platform_mappings=scraper.authoritative_platforms(tables))
+            assert {entry["platform"] for entry in output[0]["codes"]} == expected, group
+            assert all(entry["archived"] == original[0]["codes"][0]["archived"] for entry in output[0]["codes"])
+            assert output[0]["meta"]["newcodecount"] == 0
+            prior = output
+
+
+@pytest.mark.parametrize("guard", ["archived", "link", "explicit-old-platform", "lower-preference-old-platform", "absent-code"])
+def test_approved_catalog_is_not_a_permanent_code_platform_blacklist(guard):
+    catalog = json.loads((Path(scraper.__file__).parent / "audit-platform-repairs.json").read_text())
+    group = next(group for group in catalog["repairs"] if set(group["replacement_platforms"]) == {"steam", "epic"}
+                 and group["invalid_history"][0]["platform"] == "xbox")
+    old = dict(row(group["code"]), type="shift", game=group["game"], **group["invalid_history"][0])
+    if guard in {"archived", "link"}:
+        old[guard] = str(old[guard]) + "-changed"
+    prior = previous(old)
+    tables = [[table([row(group["code"])], "pc", game=group["game"],
+                     platform_authoritative=True, platform_explicit=True)]] if guard != "absent-code" else []
+    if guard in {"explicit-old-platform", "lower-preference-old-platform"}:
+        tables[0].append(table([row(group["code"])], "xbox", game=group["game"],
+                               platform_authoritative=guard == "explicit-old-platform", platform_explicit=True))
+    output = scraper.generateAutoshiftJSON(tables, prior, True)
+    scraper.carry_forward_previous_codes(output, prior, True,
+                                         platform_mappings=scraper.authoritative_platforms(tables))
+    assert "xbox" in {entry["platform"] for entry in output[0]["codes"]}
+    assert output[0]["meta"]["newcodecount"] == 0
+
+
+@pytest.mark.parametrize("known_pc", [False, True])
+@pytest.mark.parametrize("source", ["primary", "supplement"])
+def test_weak_universal_fallback_projects_onto_known_platform_scopes(monkeypatch, tmp_path, caplog, known_pc, source):
+    xbox = dict(row(), type="shift", game="Borderlands 4", platform="xbox", reward="Xbox Skin",
+                expires="2000-01-01", expired=True, archived="2018-01-01T00:00:00Z", link="https://example.invalid/xbox")
+    prior = previous(xbox)
+    if known_pc:
+        prior[0]["codes"].extend(dict(xbox, platform=platform, reward="PC Skin", expired=False, expires="Never")
+                                 for platform in ("steam", "epic"))
+    weak = dict(row(), reward="Unknown")
+    primary = [table([weak], platform_authoritative=True)] if source == "primary" else []
+    supplements = {"scrape_ign_bl4_codes": lambda existing: [weak]} if source == "supplement" else None
+    expected_platforms = {"steam", "epic", "xbox"} if known_pc else {"xbox"}
+    for _ in range(3):
+        result = isolated_main(monkeypatch, tmp_path, prior, primary, supplements)
+        assert {entry["platform"] for entry in result[0]["codes"]} == expected_platforms
+        for entry in result[0]["codes"]:
+            assert entry["expired"] is (entry["platform"] == "xbox")
+            assert entry["reward"] == ("Xbox Skin" if entry["platform"] == "xbox" else "PC Skin")
+            assert entry["archived"] == xbox["archived"]
+        assert result[0]["meta"]["newcodecount"] == 0
+        prior = result
+    assert "WARNING" in caplog.text and A in caplog.text and "review" in caplog.text.lower()
+
+
+def test_audited_nonoverlapping_expired_mark_requires_actionable_review_not_global_transfer(caplog):
+    catalog = json.loads((Path(scraper.__file__).parent / "audit-platform-repairs.json").read_text())
+    group = next(group for group in catalog["repairs"] if set(group["replacement_platforms"]) == {"steam", "epic"}
+                 and group["invalid_history"][0]["platform"] == "xbox")
+    old = dict(row(group["code"]), type="shift", game=group["game"], **group["invalid_history"][0])
+    old.update(expired=True, reward="Xbox Manual Skin")
+    tables = [[table([dict(row(group["code"]), reward="Unknown")], "pc", game=group["game"],
+                     platform_authoritative=True, platform_explicit=True)]]
+    prior = previous(old)
+    original = copy.deepcopy(prior)
+    output = scraper.generateAutoshiftJSON(tables, prior, True)
+    scraper.carry_forward_previous_codes(output, prior, True,
+                                         platform_mappings=scraper.authoritative_platforms(tables))
+    assert {entry["platform"] for entry in output[0]["codes"]} == {"steam", "epic"}
+    assert all(not entry["expired"] and entry["reward"] == "Unknown" for entry in output[0]["codes"])
+    assert all(entry["archived"] == old["archived"] for entry in output[0]["codes"])
+    assert output[0]["meta"]["newcodecount"] == 0
+    assert group["code"] in caplog.text and "xbox" in caplog.text
+    assert "WARNING" in caplog.text and "manual review" in caplog.text.lower()
+    assert old["archived"] in caplog.text and old["link"] in caplog.text
+    assert prior == original
+
+
+@pytest.mark.parametrize("include_expired", [False, True])
+def test_unrepresentable_universal_specific_expiry_conflict_refuses_both_views(include_expired):
+    universal = dict(row(), game="Borderlands 4", platform="universal", archived="2018-01-01", link="history")
+    prior = previous(universal, dict(universal, platform="xbox", expired=True))
+    original = copy.deepcopy(prior)
+    with pytest.raises(RuntimeError, match="[Mm]anual review.*universal"):
+        scraper.generateAutoshiftJSON([[table([row()], platform_authoritative=True)]], prior, include_expired)
+    assert prior == original
+
+
+@pytest.mark.parametrize("publishing", [False, True])
+def test_unrepresentable_expiry_conflict_preserves_local_and_remote_baselines(monkeypatch, tmp_path, publishing):
+    universal = dict(row(), game="Borderlands 4", platform="universal", archived="2018-01-01", link="history")
+    prior = previous(universal, dict(universal, platform="xbox", expired=True))
+    monkeypatch.chdir(tmp_path)
+    output = tmp_path / "shiftcodes.json"
+    output.write_text(json.dumps(prior))
+    original = output.read_bytes()
+    monkeypatch.setattr(scraper, "SHIFTCODESJSONPATH", str(output))
+    monkeypatch.setattr(scraper, "scrape_codes", lambda page: [table([row()], platform_authoritative=True)] if page["game"] == "Borderlands 4" else [])
+    for name in ["scrape_polygon_bl4_codes", "scrape_ign_bl4_codes", "scrape_xsmash_codes"]:
+        monkeypatch.setattr(scraper, name, lambda existing: [])
+    monkeypatch.setattr(scraper.requests, "get", Mock(side_effect=AssertionError("network forbidden")))
+    _, remote = fake_publisher(monkeypatch, prior)
+    args = SimpleNamespace(user="unused", repo="unused", token="unused") if publishing else SimpleNamespace(user=None, repo=None, token=None)
+    with pytest.raises(RuntimeError, match="[Mm]anual review.*universal"):
+        scraper.main(args)
+    assert output.read_bytes() == original
+    remote.update_file.assert_not_called()
+
+
+def test_retained_sibling_receives_current_scoped_expiry_and_stays_out_of_active_view(monkeypatch, tmp_path):
+    old = dict(row(), type="shift", game="Borderlands 4", platform="xbox", archived="2018-01-01", link="history")
+    primary = [table([dict(row(), reward="Unknown")], "pc", platform_authoritative=True, platform_explicit=True),
+               table([dict(row(), reward="Xbox Skin", expired=True, expires="2000-01-01")], "xbox")]
+    captured_active = []
+    carry = scraper.carry_forward_previous_codes
+    def capture(*args, **kwargs):
+        result = carry(*args, **kwargs)
+        if args[2] is False:
+            captured_active[:] = copy.deepcopy(args[0][0]["codes"])
+        return result
+    monkeypatch.setattr(scraper, "carry_forward_previous_codes", capture)
+    output = isolated_main(monkeypatch, tmp_path, previous(old), primary)
+    byplatform = {entry["platform"]: entry for entry in output[0]["codes"]}
+    assert set(byplatform) == {"steam", "epic", "xbox"}
+    assert (byplatform["xbox"]["expired"], byplatform["xbox"]["reward"]) == (True, "Xbox Skin")
+    assert all(not byplatform[platform]["expired"] and byplatform[platform]["reward"] == "Unknown" for platform in ("steam", "epic"))
+    assert {entry["platform"] for entry in captured_active} == {"steam", "epic"}
+    assert output[0]["meta"]["newcodecount"] == 0
+
+
 def test_main_reconciles_authoritative_platforms_preserves_absent_history(monkeypatch, tmp_path):
     old = dict(row(), game="Borderlands 4", platform="xbox", type="shift", archived="2020-01-01T00:00:00+00:00", link="old")
     baseline = previous(old, dict(old, platform="universal"), dict(old, code=B, platform="Playstation"))
@@ -349,7 +627,8 @@ def test_main_reconciles_authoritative_platforms_preserves_absent_history(monkey
                table([row(C)], "universal", platform_authoritative=True, platform_explicit=False)]
     result = isolated_main(monkeypatch, tmp_path, baseline, primary)
     bycode = {c: [e for e in result[0]["codes"] if e["code"] == c] for c in [A, B, C]}
-    assert {e["platform"] for e in bycode[A]} == {"steam", "epic"}
+    # Owner Q3: these synthetic lineages are not audited invalid tuples.
+    assert {e["platform"] for e in bycode[A]} == {"steam", "epic", "xbox", "universal"}
     assert all(e["archived"] == old["archived"] for e in bycode[A])
     assert bycode[B] == [baseline[0]["codes"][2]]
     assert {e["platform"] for e in bycode[C]} == {"universal"}
@@ -454,9 +733,10 @@ def test_historical_metadata_scope_is_separate_from_game_code_archive_and_newnes
     result = scraper.generateAutoshiftJSON(tables, baseline, True)
     mappings = scraper.authoritative_platforms(tables)
     scraper.carry_forward_previous_codes(result, baseline, True, platform_mappings=mappings)
-    assert {entry["platform"] for entry in result[0]["codes"]} == {"steam", "epic"}
+    # Owner Q3: a preferred current PC mapping cannot erase unproven siblings.
+    assert {entry["platform"] for entry in result[0]["codes"]} == {"steam", "epic", historical_platform}
     for entry in result[0]["codes"]:
-        expected = ((True, "2020-01-01", "Historical Skin") if entry["platform"] in affected_platforms
+        expected = ((True, "2020-01-01", "Historical Skin") if entry["platform"] in affected_platforms | {historical_platform}
                     else (False, "Unknown", "Unknown"))
         assert (entry["expired"], entry["expires"], entry["reward"]) == expected
         assert entry["archived"] == prior["archived"]
@@ -558,7 +838,7 @@ def test_mentalmars_explicit_status_combines_with_row_and_section_evidence(monke
     code = f"<s>{A}</s>" if context == "struck" else A
     response(monkeypatch, f"""<article><h1>Borderlands 4</h1><h2>{heading}</h2>
     <table><tr><th>SHiFT Code</th><th>Reward</th><th>Expired</th></tr>
-    <tr><td>{code}</td><td>Skin</td><td>{status}</td></tr></table></article>""")
+    <tr><td>{code}</td><td>Skin</td><td>{status}</td></tr></table></article>""", primary=True)
     tables = scraper.scrape_codes(scraper.webpages[0])
     assert tables[0]["codes"][0]["expired"] is (explicit or context != "active")
 
@@ -568,7 +848,7 @@ def test_mentalmars_explicit_status_combines_with_row_and_section_evidence(monke
 def test_mentalmars_section_expiration_applies_to_unstruck_unknown_rows(monkeypatch, heading, expected):
     response(monkeypatch, f"""<article><h1>Borderlands 4</h1><h2>{heading}</h2>
     <h3>Bonus Codes</h3><table><tr><th>SHiFT Code</th><th>Reward</th><th>Expires</th></tr>
-    <tr><td>{A}</td><td>Skin</td><td>Unknown</td></tr></table></article>""")
+    <tr><td>{A}</td><td>Skin</td><td>Unknown</td></tr></table></article>""", primary=True)
     tables = scraper.scrape_codes(scraper.webpages[0])
     assert len(tables) == 1
     assert tables[0]["codes"] == [dict(code=A, reward="Skin", expires="Unknown", expired=expected)]
@@ -694,7 +974,7 @@ def test_supplement_existing_code_exclusion_does_not_open_unrelated_fallback(mon
 
 
 def parse_status_article(monkeypatch, parser, html):
-    response(monkeypatch, html, source=parser if parser != "mentalmars" else None)
+    response(monkeypatch, html, source=parser if parser != "mentalmars" else None, primary=parser == "mentalmars")
     if parser == "mentalmars":
         return [code for source in scraper.scrape_codes(scraper.webpages[0]) for code in source["codes"]]
     return getattr(scraper, "scrape_" + parser + "_bl4_codes")(set())
@@ -921,7 +1201,12 @@ def test_main_publishes_semantic_corrections_without_new_codes(monkeypatch, tmp_
     remote.update_file.assert_called_once()
     payload = json.loads(remote.update_file.call_args.args[2])
     assert payload[0]["meta"]["newcodecount"] == 0
-    assert all(c[field] == value for c in payload[0]["codes"])
+    if field == "platform":
+        # Owner Q3: adding a current scope is publishable, not deletion evidence.
+        assert {entry["platform"] for entry in payload[0]["codes"]} == {"universal", value}
+        assert old in payload[0]["codes"]
+    else:
+        assert all(c[field] == value for c in payload[0]["codes"])
 
 
 def test_main_does_not_publish_timestamp_or_order_only_changes(monkeypatch, tmp_path):
@@ -1268,11 +1553,13 @@ def test_unavailable_publisher_does_not_consume_correction(monkeypatch, tmp_path
     assert output.read_text() == original
 
 
-def test_secondary_universal_mapping_replaces_stale_platform_when_primary_missing(monkeypatch, tmp_path):
+def test_secondary_universal_mapping_preserves_known_scope_when_primary_missing(monkeypatch, tmp_path):
     old = dict(row(), game="Borderlands 4", platform="xbox", type="shift", archived="2019-01-01", link="old")
     result = isolated_main(monkeypatch, tmp_path, previous(old), [], {"scrape_ign_bl4_codes": lambda existing: [row()]})
-    assert [e["platform"] for e in result[0]["codes"]] == ["universal"]
+    # Owner Q1/Q3: generic fallback is not evidence that Xbox history is invalid.
+    assert [e["platform"] for e in result[0]["codes"]] == ["xbox"]
     assert result[0]["codes"][0]["archived"] == old["archived"]
+    assert result[0]["meta"]["newcodecount"] == 0
 
 
 def test_other_game_header_is_rejected_inside_supported_article(monkeypatch):
@@ -1350,7 +1637,7 @@ def test_cached_excerpt_main_reconciliation_against_published_history(monkeypatc
 def test_mentalmars_inline_code_markup_preserves_literal_text_and_reward_spacing(monkeypatch, code_html, valid):
     response(monkeypatch, f"""<article><h2>Borderlands 4 Active SHiFT Codes</h2>
     <table><tr><th>Borderlands 4 SHiFT Code</th><th>Reward</th></tr>
-    <tr><td>{code_html}</td><td>3 <span>Golden</span> Keys</td></tr></table></article>""")
+    <tr><td>{code_html}</td><td>3 <span>Golden</span> Keys</td></tr></table></article>""", primary=True)
     tables = scraper.scrape_codes(scraper.webpages[0])
     parsed = tables[0]["codes"][0]
     assert parsed["reward"] == "3 Golden Keys"
@@ -1367,6 +1654,6 @@ def test_direct_cells_strikes_no_tbody(monkeypatch):
     response(monkeypatch, f"""<figure><table>
       <tr><th>SHiFT Code</th><th>Reward</th><th>Expire Date</th></tr>
       <tr><td><s>{A}</s></td><td><s>5 Golden Keys</s></td><td>Dec 15, 2026</td></tr>
-    </table></figure>""")
+    </table></figure>""", primary=True)
     tables = scraper.scrape_codes(scraper.webpages[0])
     assert tables[0]["codes"] == [dict(code=A, reward="5 Golden Keys", expires="Dec 15, 2026", expired=True)]

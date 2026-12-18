@@ -6,6 +6,7 @@ import time
 import tempfile
 import stat
 import errno
+import hashlib
 from copy import deepcopy
 from datetime import datetime, timezone, timedelta
 from os import path, makedirs
@@ -20,6 +21,9 @@ except ModuleNotFoundError:
 from common import _L, DEBUG, DIRNAME, INFO
 
 SHIFTCODESJSONPATH = "data/shiftcodes.json"
+PLATFORM_REPAIR_CATALOG = Path(__file__).with_name("audit-platform-repairs.json")
+# Semantic digest of the owner-approved, finite audit facts (not a live source).
+PLATFORM_REPAIR_DIGEST = "c8c3b42ed6f26b29fe5a2e948f32e76c7fa85b961e5b5265e76249fbed3ba940"
 
 webpages = [
     {
@@ -235,12 +239,35 @@ def table_headers(table):
     return [c.get_text(" ", strip=True) for c in first.find_all(["th", "td"], recursive=False)] if first else []
 
 
+def mentalmars_article_root(soup, source_url):
+    """Require the publisher's requested-page identity; never rank related cards."""
+    if urlsplit(source_url).hostname not in {"mentalmars.com", "www.mentalmars.com"}:
+        # Explicit compatibility for custom/legacy callers, never production URLs.
+        return soup.find("article") or soup
+    bodies = soup.find_all("body")
+    canonical = soup.find_all("link", rel="canonical")
+    mains = soup.find_all(id="gp-content")
+    identities = [value.removeprefix("postid-") for body in bodies for value in body.get("class", [])
+                  if re.fullmatch(r"postid-\d+", value)]
+    matches = soup.find_all("article", class_="post-" + identities[0]) if len(identities) == 1 else []
+    if (len(bodies) != 1 or len(identities) != 1 or len(canonical) != 1
+            or canonical[0].get("href") != source_url or len(mains) != 1 or mains[0].name != "div"
+            or not any(parent is bodies[0] for parent in mains[0].parents)
+            or mains[0].find_parent(["article", "aside", "nav", "footer"]) is not None
+            or len(matches) != 1 or matches[0].parent is not mains[0]
+            or matches[0].get("itemtype") not in {"http://schema.org/Article", "https://schema.org/Article"}):
+        raise RuntimeError("Unsupported MentalMars article layout: require one body post identity, matching article "
+                           "directly under div#gp-content, Article type and canonical/source agreement; "
+                           "review publisher metadata before retrying (no output written)")
+    return matches[0]
+
+
 def scrape_codes(webpage):
     _L.info("Requesting webpage for %s", webpage.get("game"))
     r = fetch_source_page(webpage.get("sourceURL"))
     scraped_at = datetime.now(timezone.utc)
     soup = BeautifulSoup(r.content, "html.parser")
-    root = soup.find("article") or soup
+    root = mentalmars_article_root(soup, webpage.get("sourceURL"))
     tables = root.find_all("table")
     selected = []
     for index, table in enumerate(tables):
@@ -274,7 +301,8 @@ def scrape_codes(webpage):
             platform = heading_platform(" ".join(headers))
         # Compatibility for small heading-free legacy callers only. Production
         # config has no positional mapping, and article context always wins.
-        legacy = webpage.get("platform_ordered_tables", [])
+        legacy = (webpage.get("platform_ordered_tables", [])
+                  if urlsplit(webpage.get("sourceURL")).hostname not in {"mentalmars.com", "www.mentalmars.com"} else [])
         if platform is None and not headings and index < len(legacy):
             platform = legacy[index]
         platform = platform or "universal"
@@ -375,8 +403,53 @@ def metadata_applies_to_platform(scope, platform):
     return scope == "universal" or bool(set(expanded_platforms(scope)) & set(expanded_platforms(platform)))
 
 
+def load_platform_repairs():
+    """Fail closed on missing, altered or incomplete approved audit provenance."""
+    try:
+        catalog = Path(PLATFORM_REPAIR_CATALOG)
+        info = catalog.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 256 * 1024:
+            raise ValueError("catalog must be a small regular file")
+        with catalog.open("rb") as handle:
+            body = handle.read(256 * 1024 + 1)
+        if len(body) > 256 * 1024:
+            raise ValueError("catalog exceeds size limit")
+        document = json.loads(body)
+        digest = hashlib.sha256(json.dumps(document, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        if digest != PLATFORM_REPAIR_DIGEST:
+            raise ValueError("approved provenance/completeness digest mismatch")
+        return {(group["game"], group["code"]): group for group in document["repairs"]}
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        raise RuntimeError("Invalid or missing platform repair catalog; restore the approved catalog before retrying") from error
+
+
+def current_named_platforms(website_code_tables):
+    """Positive named evidence remains relevant even below current tuple preference."""
+    confirmed = {}
+    for tables in website_code_tables:
+        for table in tables:
+            if table.get("platform") in {"pc", "steam", "epic", "xbox", "Playstation"}:
+                for row in table.get("codes", []):
+                    if code := canonical_code(row.get("code")):
+                        confirmed.setdefault((table.get("game"), code), set()).update(expanded_platforms(table["platform"]))
+    return confirmed
+
+
+def audited_invalid_history(entry, current_platforms, repairs, confirmed_platforms=None):
+    """Only exact approved lineage plus current replacement evidence permits removal."""
+    pair = (entry.get("game"), canonical_code(entry.get("code")))
+    repair = repairs.get(pair)
+    observed = current_platforms.get(pair, set())
+    if (repair is None or not set(repair["replacement_platforms"]).issubset(observed)
+            or entry.get("platform") in observed
+            or entry.get("platform") in (confirmed_platforms or {}).get(pair, set())):
+        return False
+    return any(all(entry.get(field) == lineage[field] for field in ("platform", "archived", "link"))
+               for lineage in repair["invalid_history"])
+
+
 def authoritative_platforms(website_code_tables):
-    """Complete observed mapping per game/code; explicit headings outrank generic sections."""
+    """Preferred current tuples, not proof of a complete historical inventory."""
     mappings = {}
     ranks = {}
     for tables in website_code_tables:
@@ -450,15 +523,47 @@ def merge_metadata(rows):
     return merged
 
 
-def generateAutoshiftJSON(website_code_tables, previous_codes, include_expired):
+def require_representable_platform_expiry(rows):
+    """Version 2 has no 'universal except Xbox' representation: refuse conflicts."""
+    grouped = {}
+    for row in rows:
+        code = canonical_code(row.get("code"))
+        if code is not None:
+            grouped.setdefault((row.get("game"), code), {}).setdefault(row.get("platform"), []).append(row)
+    for pair, scopes in grouped.items():
+        if ("universal" in scopes and not expiry_metadata(*scopes["universal"])["expired"]
+                and any(expiry_metadata(*entries)["expired"] for scope, entries in scopes.items() if scope != "universal")):
+            raise RuntimeError("Manual review required for %s/%s: active universal overlaps expired specific history; "
+                               "version 2 cannot represent platform exceptions. Reconcile the source evidence/expiry scope before retrying"
+                               % pair)
+
+
+def generateAutoshiftJSON(website_code_tables, previous_codes, include_expired, *, repair_catalog=None):
     """Merge every source's metadata before tuple deduplication; never mutate inputs."""
+    repairs = load_platform_repairs() if repair_catalog is None else repair_catalog
     authority = authoritative_platforms(website_code_tables)
+    confirmed = current_named_platforms(website_code_tables)
     history = {}
     for entry in previous_entries(previous_codes):
         if code := canonical_code(entry.get("code")):
             history.setdefault((entry.get("game"), code), []).append(entry)
+    for pair, entries in history.items():
+        for entry in entries:
+            if (audited_invalid_history(entry, authority, repairs, confirmed) and expiry_metadata(entry)["expired"]
+                    and not any(metadata_applies_to_platform(entry.get("platform"), platform)
+                                for platform in authority.get(pair, set()))):
+                _L.warning("Manual review required for %s/%s: audited %s lineage archived=%s link=%s "
+                           "has an expired mark with nonoverlapping replacement scopes %s; "
+                           "the old mark is NOT transferred globally",
+                           *pair, entry.get("platform"), entry.get("archived"), entry.get("link"),
+                           sorted(authority[pair]))
+    known_scopes = {pair: {platform for entry in entries
+                           if not audited_invalid_history(entry, authority, repairs, confirmed)
+                           for platform in expanded_platforms(entry.get("platform"))}
+                    for pair, entries in history.items()}
     grouped = {}
     evidence = {}
+    projected = set()
     for tables in website_code_tables:
         for table in tables:
             game = table.get("game")
@@ -468,8 +573,20 @@ def generateAutoshiftJSON(website_code_tables, previous_codes, include_expired):
                     continue
                 current = dict(raw, code=code, link=table.get("sourceURL"), archived=table.get("archived"))
                 evidence.setdefault((game, code), []).append((table.get("platform"), current))
-                for platform in expanded_platforms(table.get("platform")):
-                    if (game, code) in authority and platform not in authority[(game, code)]:
+                pair = (game, code)
+                targets = expanded_platforms(table.get("platform"))
+                if table.get("platform") == "universal":
+                    known = known_scopes.get(pair, set())
+                    preferred = authority.get(pair, {"universal"})
+                    targets = known | (preferred - {"universal"}) if known else preferred
+                    if known and "universal" not in known and pair not in projected:
+                        _L.warning("Platform ambiguity for %s/%s: universal evidence projected onto known scopes %s; "
+                                   "manual review and named-platform evidence required before broadening",
+                                   game, code, sorted(targets, key=str))
+                        projected.add(pair)
+                for platform in sorted(targets, key=str) if isinstance(targets, set) else targets:
+                    if (table.get("platform") != "universal" and pair in authority
+                            and platform not in authority[pair] and platform not in known_scopes.get(pair, set())):
                         continue
                     grouped.setdefault((game, code, platform), []).append(current)
     autoshiftcodes = []
@@ -484,13 +601,17 @@ def generateAutoshiftJSON(website_code_tables, previous_codes, include_expired):
         prior_metadata = [entry for entry in prior
                           if metadata_applies_to_platform(entry.get("platform"), platform)]
         metadata = merge_metadata(applicable + prior_metadata)
-        if not include_expired and metadata["expired"]:
-            continue
         archived = earliest_archive(e["archived"] for e in prior if e.get("archived"))
-        if not prior:
+        if not prior and (include_expired or not metadata["expired"]):
             new_pairs.add((game, code))
         autoshiftcodes.append(dict(code=code, type="shift", game=game, platform=platform,
                                    archived=archived or rows[0].get("archived"), **metadata))
+    emitted = {(entry["game"], entry["code"], entry["platform"]) for entry in autoshiftcodes}
+    retained = [entry for pair, entries in history.items() for entry in entries
+                if (*pair, entry.get("platform")) not in emitted
+                and not audited_invalid_history(entry, authority, repairs, confirmed)]
+    require_representable_platform_expiry(autoshiftcodes + retained)
+    autoshiftcodes = [entry for entry in autoshiftcodes if include_expired or not entry["expired"]]
     newcodecount = len(new_pairs)
 
     # Add the metadata section:
@@ -514,22 +635,30 @@ def generateAutoshiftJSON(website_code_tables, previous_codes, include_expired):
 # that is temporarily down or empty can't drop codes from the published file.
 # Call this once, after all scrapers have run: carried-forward codes must not be
 # in the scrapers' existing_codes_set, or a source couldn't update them.
-def carry_forward_previous_codes(autoshift, previous_codes, include_expired, *, platform_mappings=None):
+def carry_forward_previous_codes(autoshift, previous_codes, include_expired, *, platform_mappings=None,
+                                 repair_catalog=None, current_records=None, confirmed_platforms=None):
+    repairs = load_platform_repairs() if repair_catalog is None else repair_catalog
     platform_mappings = platform_mappings or {}
     seen = {(entry.get("game"), canonical_code(entry.get("code")), entry.get("platform"))
             for entry in autoshift[0]["codes"]}
+    if not include_expired and current_records is not None:
+        # A current positive expiry must not be resurrected from an older active
+        # sibling in the active-only view. This is per-run evidence, not inventory.
+        seen.update((entry.get("game"), canonical_code(entry.get("code")), entry.get("platform"))
+                    for entry in current_records if entry.get("expired"))
     groups = {}
     for entry in previous_entries(previous_codes):
         code = canonical_code(entry.get("code"))
         if code is None:
             continue
         pair = (entry.get("game"), code)
-        if pair in platform_mappings and entry.get("platform") not in platform_mappings[pair]:
+        if audited_invalid_history(entry, platform_mappings, repairs, confirmed_platforms):
             continue
         key = (*pair, entry.get("platform"))
         if key not in seen:
             groups.setdefault(key, []).append(entry)
     carried = 0
+    require_representable_platform_expiry(autoshift[0]["codes"] + [entry for entries in groups.values() for entry in entries])
     for (_, code, _), entries in groups.items():
         merged = merge_metadata(entries)
         if not include_expired and merged["expired"]:
@@ -1023,6 +1152,7 @@ def valid_baseline(document):
 
 def main(args):
 
+    repairs = load_platform_repairs()  # Validate configuration before source/publication reads.
     publishing = bool(args.user and args.repo and args.token)
     publication = None
     if publishing:
@@ -1090,15 +1220,18 @@ def main(args):
         code_tables.append([dict(game="Borderlands 4", platform="universal", sourceURL=url,
                                  archived=datetime.now(timezone.utc), codes=rows,
                                  platform_authoritative=True, platform_explicit=False)])
-    codes_inc_expired = generateAutoshiftJSON(code_tables, previous_codes, True)
-    codes_excl_expired = generateAutoshiftJSON(code_tables, previous_codes, False)
+    codes_inc_expired = generateAutoshiftJSON(code_tables, previous_codes, True, repair_catalog=repairs)
+    codes_excl_expired = generateAutoshiftJSON(code_tables, previous_codes, False, repair_catalog=repairs)
 
     # Keep previously published codes that no source returned this run
+    confirmed = current_named_platforms(code_tables)
     carried_count = carry_forward_previous_codes(
-        codes_inc_expired, previous_codes, True, platform_mappings=authoritative_platforms(code_tables)
+        codes_inc_expired, previous_codes, True, platform_mappings=authoritative_platforms(code_tables),
+        repair_catalog=repairs, confirmed_platforms=confirmed
     )
     carry_forward_previous_codes(codes_excl_expired, previous_codes, False,
-                                 platform_mappings=authoritative_platforms(code_tables))
+                                 platform_mappings=authoritative_platforms(code_tables), repair_catalog=repairs,
+                                 current_records=codes_inc_expired[0]["codes"], confirmed_platforms=confirmed)
     if carried_count:
         _L.info(
             "Carried forward %d previously published codes not seen this run",
