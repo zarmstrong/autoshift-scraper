@@ -106,7 +106,11 @@ publication credentials are needed.
   rather than collapse its codes or guess each column's scope and expiry) is likewise explicit, authoritative scope, so a generic
   occurrence elsewhere cannot add `universal`; broad all-platform headers stay
   generic. A named section still wins over a reused column header. A table nested
-  inside a row is parsed as its own table, never as part of the enclosing row. MentalMars
+  inside a row (or, on IGN, inside a list item) is parsed as its own table, never as
+  part of the enclosing row or item. A strike wrapping only the nested table never
+  expires the enclosing row or item; on IGN it expires the nested table's rows (MentalMars
+  ignores it). The IGN item's own lead-in text (e.g. "Expired codes:" or a reward
+  in parentheses) is not applied to the table's codes. MentalMars
   tables and IGN table rows use this same rule, and IGN carries the header scope
   through candidate merging into main, so an `Xbox SHiFT Code` column under a generic
   `Expired SHiFT Codes` heading expires only Xbox. Polygon parses list items only

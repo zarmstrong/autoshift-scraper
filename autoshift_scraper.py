@@ -973,12 +973,12 @@ def merge_candidate_rows(rows):
     return merged
 
 
-def list_item_own_content(item):
+def list_item_own_content(item, *, tables_parsed_separately=False):
     """Own text/strikes of an accepted item or row, from a copy (never the shared tree).
 
     Excluded descendants (aside/nav/footer/nested article) never contribute; list
-    items also exclude nested items and rows exclude nested tables, which are parsed
-    separately in their own context.
+    items also exclude nested items; rows (and items, when the caller parses tables too)
+    exclude nested tables. Both are parsed separately in their own context.
     """
     content = deepcopy(item)
     for excluded in content.find_all(["aside", "nav", "footer", "article"]):
@@ -986,10 +986,18 @@ def list_item_own_content(item):
     if item.name == "li":
         for nested in content.find_all("li"):
             nested.extract()
-    if item.name == "tr":
-        # A table nested in a row is parsed separately, as its own table.
+    if item.name == "tr" or tables_parsed_separately:
+        # A table nested in a row (or, for parsers that also read tables, a list
+        # item) is parsed separately as its own table, so its own column rules,
+        # e.g. the multi-code-column refusal, apply. Polygon reads only lists, so
+        # its items keep a nested table's text.
         for nested in content.find_all("table"):
             nested.extract()
+        # A strike that wrapped only the extracted table belongs to that table's
+        # rows, not to this row or item: drop strikes left without any text.
+        for strike in content.find_all(["s", "del", "strike"]):
+            if not strike.get_text(strip=True):
+                strike.extract()
     return content
 
 
@@ -1248,7 +1256,7 @@ def scrape_ign_bl4_codes(existing_codes_set):
             if (not article_owns_node(node, root)
                     or (node.name == "li" and node.find_parent("table"))):
                 continue
-            content = list_item_own_content(node)
+            content = list_item_own_content(node, tables_parsed_separately=True)  # IGN reads rows too
             text = content.get_text(" ", strip=True)
             if (games := mentioned_games(text)) and "Borderlands 4" not in games:
                 continue
@@ -1278,6 +1286,10 @@ def scrape_ign_bl4_codes(existing_codes_set):
             rm = re.search(r"\(([^)]+)\)", text)
             reward = fields.get("reward") or (rm.group(1).strip() if rm else "Unknown")
             expired = content.find(["s", "del", "strike"]) is not None
+            if node.name == "tr":
+                # A strike wrapping the whole table (e.g. <li><del><table>) strikes its rows.
+                wrapper = node.find_parent("table").find_parent(["s", "del", "strike"])
+                expired = expired or (wrapper is not None and article_owns_node(wrapper, root))
             # With an explicit status column, that cell (not free row text that
             # contains it, e.g. "Expired: No") is the row's status-word evidence.
             row_text = text

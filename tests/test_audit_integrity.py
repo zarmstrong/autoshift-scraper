@@ -3332,3 +3332,48 @@ def test_round18_several_code_columns_are_skipped_loudly_not_guessed(monkeypatch
         rows = _mm_rows(monkeypatch, "<h2>Active SHiFT Codes</h2>" + table_html)
     assert rows == []
     assert "several SHiFT-code columns" in caplog.text
+
+
+MULTI_IN_LI = (f"<ul><li>Platform codes:<table><tr><th>PC SHiFT Code</th><th>Xbox SHiFT Code</th><th>Reward</th></tr>"
+               f"<tr><td>{A}</td><td><s>{B}</s></td><td>Key</td></tr></table></li></ul>")
+
+
+def test_round18_focused_ign_list_item_does_not_swallow_a_refused_table(monkeypatch, caplog):
+    response(monkeypatch, "<h2>Active SHiFT Codes</h2>" + MULTI_IN_LI, source="ign")
+    assert scraper.scrape_ign_bl4_codes(set()) == []
+    assert "several SHiFT-code columns" in caplog.text
+
+
+def test_round18_focused_ign_list_item_with_single_column_table_parses_the_table(monkeypatch):
+    html = (f"<h2>Active SHiFT Codes</h2><ul><li>Xbox: <table><tr><th>Xbox SHiFT Code</th><th>Reward</th></tr>"
+            f"<tr><td><s>{B}</s></td><td>Key</td></tr></table></li><li>{A} (Skin)</li></ul>")
+    response(monkeypatch, html, source="ign")
+    rows = sorted((c["code"], c.get("platform", "universal"), c["expired"]) for c in scraper.scrape_ign_bl4_codes(set()))
+    assert rows == [(A, "universal", False), (B, "xbox", True)]
+
+
+def test_round18_focused_polygon_list_item_keeps_a_nested_table_text(monkeypatch):
+    html = (f"""<h2 id="all-borderlands-4-shift-codes">Active SHiFT Codes</h2>"""
+            f"<ul><li>Key codes <table><tr><td>{A}</td></tr></table></li></ul>")
+    response(monkeypatch, html, source="polygon")
+    assert [c["code"] for c in scraper.scrape_polygon_bl4_codes(set())] == [A]
+
+
+@pytest.mark.parametrize("wrap", ["<li><del>Old: {t}</del></li>", "<li><s>{t}</s></li>", "<li>{t}</li>"])
+def test_round18_focused_strike_wrapping_a_nested_table_still_expires_its_rows(monkeypatch, wrap):
+    nested = f"<table><tr><th>SHiFT Code</th></tr><tr><td>{A}</td></tr></table>"
+    response(monkeypatch, "<h2>Active SHiFT Codes</h2><ul>" + wrap.format(t=nested) + "</ul>", source="ign")
+    assert [(c["code"], c["expired"]) for c in scraper.scrape_ign_bl4_codes(set())] == [(A, "<li>{t}</li>" != wrap)]
+
+
+def test_round18_focused_table_only_strike_never_expires_the_enclosing_item_or_row(monkeypatch):
+    xbox = f"<table><tr><th>Xbox SHiFT Code</th></tr><tr><td>{B}</td></tr></table>"
+    response(monkeypatch, f"<h2>Active SHiFT Codes</h2><ul><li>{A} (Skin) <del>{xbox}</del></li></ul>", source="ign")
+    ign = sorted((c["code"], c.get("platform", "universal"), c["expired"]) for c in scraper.scrape_ign_bl4_codes(set()))
+    assert ign == [(A, "universal", False), (B, "xbox", True)]
+    response(monkeypatch, f"<h2>Active SHiFT Codes</h2><table><tr><th>SHiFT Code</th></tr><tr><td>{A}<del>{xbox}</del></td></tr></table>",
+             source="ign")
+    assert [(c["code"], c["expired"]) for c in scraper.scrape_ign_bl4_codes(set()) if c["code"] == A] == [(A, False)]
+    body = (f"<h2>Active SHiFT Codes</h2><table><tr><th>SHiFT Code</th><th>Reward</th></tr>"
+            f"<tr><td>{A}</td><td>Key<del>{xbox}</del></td></tr></table>")
+    assert (A, "universal", False) in _mm_rows(monkeypatch, body)
