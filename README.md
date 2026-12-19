@@ -188,9 +188,10 @@ publication credentials are needed.
   (`No`, `Never`, `Hasn't expired`, `Expired: No`, `Not active until Jan 5`, `Valid
   until ...`, `Unknown`, `N/A`, `-`) is not expiry evidence. When a status column
   exists, its cell is not also scanned as free row text. A legacy `pc` (or other group) history row is
-  preserved, and when this run generated records for all of its storefronts their
-  current expiration/reward evidence applies to it (current evidence ranks ahead of
-  history; carried-forward history is never treated as current evidence). The group
+  preserved, and its storefronts' state applies to it: each storefront's records from
+  this run, else that storefront's own retained history (current evidence ranks ahead
+  of history; carried-forward history is never treated as current evidence). If some
+  storefront has neither, the group row keeps its own history. The group
   row is expired only when every storefront is, and it carries a concrete date only
   when every storefront has one (the latest), so one storefront's expiry flag or date
   never spreads to its siblings on a later run. MentalMars, IGN and Polygon
@@ -293,7 +294,9 @@ publication credentials are needed.
   identity range), an unmapped host owner appears as the kernel overflow ID
   (`/proc/sys/kernel/overflowuid`/`overflowgid`, normally 65534); that ID is never
   mirrored (it would hand the file to "nobody"), the other ID still is, and a WARNING
-  is logged. Outside such a namespace 65534 is an ordinary owner (e.g. `nobody`) and is
+  is logged. A file genuinely owned by the namespace's own 65534 looks identical through
+  `stat`, so it is treated the same way: the writer keeps ownership and the WARNING
+  names the ID, rather than risk giving the file to an unrelated host principal. Outside such a namespace 65534 is an ordinary owner (e.g. `nobody`) and is
   mirrored. On Windows, a reader holding the output without delete sharing makes
   replacement fail (WinError 5 access denied or 32 sharing violation); it is retried briefly (up to 10 attempts,
   about 9 seconds) before the error is raised.
@@ -322,7 +325,7 @@ publication credentials are needed.
   update; concurrent remote changes cause a conflict, without refetching/retrying an
   older candidate against a newer SHA. Read/decode/validation failures, including
   `[]`, abort before sources or local writes. Missing PyGithub also stops before
-  scraping and leaves local history untouched. Failed updates preserve local history.
+  scraping, fails the run (nonzero exit) and leaves local history untouched. Failed updates preserve local history.
   The workflow also rejects failed downloads and invalid downloaded JSON rather than
   silently erasing history. Only no-credential local runs use local history, and can
   bootstrap missing/invalid history with a warning.

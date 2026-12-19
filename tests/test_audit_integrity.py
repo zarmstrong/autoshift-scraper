@@ -1558,7 +1558,8 @@ def test_unavailable_publisher_does_not_consume_correction(monkeypatch, tmp_path
         fetch = Mock(return_value=[])
         fetches.append(fetch)
         monkeypatch.setattr(scraper, name, fetch)
-    scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
+    with pytest.raises(RuntimeError, match="PyGithub is not installed"):  # nonzero CLI exit, not a silent no-op
+        scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
     for fetch in fetches:
         fetch.assert_not_called()
     assert output.read_text() == original
@@ -3225,3 +3226,35 @@ def test_round16_gate2_bomless_utf16_label_is_honoured():
     soup = scraper.page_soup(SimpleNamespace(content="<p>Caf\u00e9</p>".encode("utf-16-le"),
                                              headers={"Content-Type": "text/html; charset=utf-16le"}))
     assert soup.p.get_text() == "Caf\u00e9"
+
+
+@pytest.mark.parametrize("include_expired", [True, False])
+def test_round17_alias_follows_expired_storefront_history_without_current_rows(include_expired):
+    old = dict(type="shift", game="Borderlands 4", archived="2024-01-01 00:00:00", link="https://example.invalid/old")
+    baseline = previous(dict(row(), platform="pc", **old), dict(row(), platform="steam", **old, expired=True),
+                        dict(row(), platform="epic", **old, expired=True))
+    output = scraper.generateAutoshiftJSON([], baseline, include_expired)
+    scraper.carry_forward_previous_codes(output, baseline, include_expired, current_records=[])
+    rows = {e["platform"]: e["expired"] for e in output[0]["codes"] if e["code"] == A}
+    assert rows == ({"pc": True, "steam": True, "epic": True} if include_expired else {})
+
+
+@pytest.mark.parametrize("epic_expired", [False, True])
+def test_round17_alias_mixes_current_and_history_per_storefront(epic_expired):
+    old = dict(type="shift", game="Borderlands 4", archived="2024-01-01 00:00:00", link="https://example.invalid/old")
+    baseline = previous(dict(row(), platform="pc", **old), dict(row(), platform="epic", **old, expired=epic_expired))
+    tables = [[table([dict(row(), expired=True)], "steam", platform_authoritative=True, platform_explicit=True)]]
+    output = scraper.generateAutoshiftJSON(tables, baseline, True)
+    current = list(output[0]["codes"])
+    scraper.carry_forward_previous_codes(output, baseline, True, platform_mappings=scraper.authoritative_platforms(tables),
+        confirmed_platforms=scraper.current_named_platforms(tables), current_records=current)
+    rows = {e["platform"]: e["expired"] for e in output[0]["codes"] if e["code"] == A}
+    assert rows == {"steam": True, "epic": epic_expired, "pc": epic_expired}
+
+
+def test_round17_alias_without_state_for_every_storefront_keeps_its_history():
+    old = dict(type="shift", game="Borderlands 4", archived="2024-01-01 00:00:00", link="https://example.invalid/old")
+    baseline = previous(dict(row(), platform="pc", **old), dict(row(), platform="steam", **old, expired=True))
+    output = scraper.generateAutoshiftJSON([], baseline, True)
+    scraper.carry_forward_previous_codes(output, baseline, True, current_records=[])
+    assert {e["platform"]: e["expired"] for e in output[0]["codes"] if e["code"] == A} == {"pc": False, "steam": True}

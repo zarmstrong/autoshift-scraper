@@ -760,15 +760,13 @@ def carry_forward_previous_codes(autoshift, previous_codes, include_expired, *, 
         # sibling in the active-only view. This is per-run evidence, not inventory.
         seen.update((entry.get("game"), canonical_code(entry.get("code")), entry.get("platform"))
                     for entry in current_records if entry.get("expired"))
-    # Legacy alias/group history (e.g. "pc") is preserved (Q3), but when this run
-    # emitted all of its atomic scopes (steam+epic) their current evidence applies
-    # to it too; otherwise an old active "pc" row would sit beside current expired
+    # Legacy alias/group history (e.g. "pc") is preserved (Q3), but its storefronts'
+    # state (steam+epic: this run's records, else their retained history) applies
+    # to it too; otherwise an old active "pc" row would sit beside expired
     # steam/epic and resurrect the code.
-    covered = {}
-    for game, code, platform in seen:
-        covered.setdefault((game, code), set()).update(expanded_platforms(platform))
     current_atoms = list(autoshift[0]["codes"]) + list(current_records or [])
     groups = {}
+    atom_history = {}
     for entry in previous_entries(previous_codes):
         code = canonical_code(entry.get("code"))
         if code is None:
@@ -776,6 +774,8 @@ def carry_forward_previous_codes(autoshift, previous_codes, include_expired, *, 
         pair = (entry.get("game"), code)
         if audited_invalid_history(entry, platform_mappings, repairs, confirmed_platforms):
             continue
+        if len(expanded_platforms(entry.get("platform"))) == 1:
+            atom_history.setdefault(pair, []).append(entry)
         key = (*pair, entry.get("platform"))
         if key not in seen:
             groups.setdefault(key, []).append(entry)
@@ -784,9 +784,16 @@ def carry_forward_previous_codes(autoshift, previous_codes, include_expired, *, 
     for (game, code, platform), entries in groups.items():
         atoms = set(expanded_platforms(platform))
         evidence = []
-        if len(atoms) > 1 and atoms <= covered.get((game, code), set()):
-            evidence = alias_evidence(atoms, [e for e in current_atoms if e.get("game") == game
-                                              and canonical_code(e.get("code")) == code])
+        if len(atoms) > 1:
+            # Each storefront's best known state: this run's records, else its own
+            # retained history. Without either for some storefront the alias is
+            # left to its own history (no partial-coverage spill).
+            current = [e for e in current_atoms if e.get("game") == game and canonical_code(e.get("code")) == code]
+            rows = []
+            for atom in atoms:
+                rows += ([e for e in current if e.get("platform") == atom]
+                         or [e for e in atom_history.get((game, code), []) if e.get("platform") == atom])
+            evidence = alias_evidence(atoms, rows)
         merged = merge_metadata(evidence + entries)  # current evidence first, history last
         if not include_expired and merged["expired"]:
             continue
@@ -1453,8 +1460,9 @@ def main(args):
     publication = None
     if publishing:
         if Github is None:
-            _L.error("PyGithub is not installed; cannot load publication baseline. Aborting before scraping.")
-            return
+            # Raise like every other publication-baseline failure, so the CLI and
+            # job runners see a failed run instead of a silent no-op exit 0.
+            raise RuntimeError("PyGithub is not installed; cannot load publication baseline. Aborting before scraping.")
         # The actual publication target, not a local preview, supplies history.
         # Freeze its path/SHA before scraping: concurrent writers must conflict,
         # never be overwritten using a freshly fetched SHA for an older candidate.
