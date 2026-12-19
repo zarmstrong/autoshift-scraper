@@ -1,5 +1,5 @@
 # Overview
-Script aimed at scraping SHiFT Codes from websites, currently all provided from the great work done at  https://mentalmars.com.  Current webpages scraped include: 
+Script aimed at scraping SHiFT Codes from websites, with primary coverage provided by the great work done at https://mentalmars.com. Borderlands 4 also uses Polygon, IGN and xsmashx88x supplements. Current MentalMars webpages scraped include:
 - [Borderlands](https://mentalmars.com/game-news/borderlands-golden-keys/)
 - [Borderlands 2](https://mentalmars.com/game-news/borderlands-2-golden-keys/)
 - [Borderlands 3](https://mentalmars.com/game-news/borderlands-3-golden-keys/)
@@ -20,11 +20,11 @@ This script has been setup with the intent that other webpages could be scraped.
 TODO List: 
 - [x] Scrape mentalmars
 - [x] output into a autoshift compatible json file format
-- [ ] change to find `table` tags in `figure` tags to reduce noise in webpage
+- [x] discover relevant article tables by code schema and section headings, skipping images/status-only tables
 - [x] publish to GitHub [here](https://raw.githubusercontent.com/ugoogalizer/autoshift-codes/main/shiftcodes.json)
 - [x] dockerise and schedule
 - [x] identify expired codes on website (strikethrough)
-- [ ] identify expired codes by date
+- [x] identify expired codes by full unambiguous dates (ambiguous dates remain source text)
 
 
 # Use
@@ -37,7 +37,7 @@ python ./autoshift_scraper.py
 python ./autoshift_scraper.py --user GITHUB_USERNAME --repo GITHUB_REPOSITORY_NAME --token GITHUB_AUTHTOKEN
 
 # If scheduling: 
-python ./autoshift_scraper.py --schedule 5 # redeem every 5 hours
+python ./autoshift_scraper.py --schedule 5 # scrape every 5 hours
 ```
 
 ## Source fetch failures
@@ -58,8 +58,10 @@ DNS resolution and a server that keeps sending data can take longer.
 An unrecovered fetch from **any** source raises `SourceFetchError`, stops the
 run unsuccessfully and prevents publishing partial scrape results. This includes
 the supplementary BL4 sources, which previously swallowed request failures.
-Their existing best-effort parser-error/empty-page behavior is unchanged, as are
-the output schema and carry-forward logic. Fetching runs outside parser fallback;
+Their best-effort parser-error/empty-page behavior remains: an HTTP-success
+empty or unparseable page is logged and published history is retained. This does
+not certify source completeness. The version-2 output schema is unchanged.
+Fetching runs outside parser fallback;
 unexpected fetch-library exceptions are sanitized fatal errors, never retried.
 Migrations are prepared in memory and
 saved with the final successful scrape, so an aborted run leaves legacy files
@@ -73,6 +75,286 @@ URL userinfo, query strings, fragments or raw request exception messages.
 `python -m pytest tests/ -q` runs the regression tests entirely offline, using
 fixture responses, patched HTTP calls and fake sleeps. No source requests or
 publication credentials are needed.
+
+## Data integrity, provenance and publication
+
+- All six MentalMars pages are scanned for actual article tables with SHiFT-code
+  columns: current, year, legacy, permanent, cosmetic, diamond-key and event tables.
+  Images and status-only tables are not code tables. Logs show figures, actual
+  tables, selected/skipped counts and section headings separately.
+  Tables and headings must belong to the same owning article: aside, navigation,
+  footer and nested-article content cannot emit codes or classify the real article's
+  tables. Excluded headings are ignored, not treated as section boundaries.
+  Production MentalMars URLs additionally require the publisher's unique body
+  `postid-N`, the single matching `article.post-N` directly under `div#gp-content`,
+  an Article itemtype, and one canonical URL equal to the requested source URL.
+  There is no first-article, schema-ranking or document-wide production fallback:
+  missing/ambiguous identity or an unsupported layout aborts the run before candidate
+  generation or any output/publication write. Custom non-MentalMars callers alone
+  retain the heading-free legacy root/positional compatibility. This adds no requests.
+- Section headings determine platforms, even when a reused column incorrectly says
+  PC. PC emits `steam` and `epic`; Xbox emits `xbox`, PlayStation emits `Playstation`;
+  generic sections emit `universal`. Explicit current platform sections outrank
+  generic rows for the same game/code. Production configuration has no figure indices.
+  Broad headings covering all supported platforms remain generic; named specific
+  headings provide the explicit classification, even under an all-platform article title.
+  When no enclosing section names a specific platform (neutral sections, a broad
+  all-platform article title, or no heading at all), a specific code-column header
+  such as `PC SHiFT Code` (only the code column's own header; `Xbox Reward` does not
+  scope a table; a table with several code columns side by side, e.g. PC / Xbox /
+  PlayStation, is an unsupported layout: MentalMars and IGN skip it with a WARNING
+  rather than collapse its codes or guess each column's scope and expiry) is likewise explicit, authoritative scope, so a generic
+  occurrence elsewhere cannot add `universal`; broad all-platform headers stay
+  generic. A named section still wins over a reused column header. A table nested
+  inside a row (or, on IGN, inside a list item) is parsed as its own table, never as
+  part of the enclosing row or item. A strike wrapping only the nested table never
+  expires the enclosing row or item; on IGN it expires the nested table's rows (MentalMars
+  ignores it). The IGN item's own lead-in text (e.g. "Expired codes:" or a reward
+  in parentheses) is not applied to the table's codes. MentalMars
+  tables and IGN table rows use this same rule, and IGN carries the header scope
+  through candidate merging into main, so an `Xbox SHiFT Code` column under a generic
+  `Expired SHiFT Codes` heading expires only Xbox. Polygon parses list items only
+  and has no column-header path. Heading-free tables without a specific header remain
+  non-authoritative, and custom legacy callers keep their positional fallback.
+  Steam-only and Epic-only sections emit only their named storefront. An explicit
+  store qualifier wins the generic PC word (`PC (Steam)` means Steam only); plain
+  PC and Steam+Epic cover both stores. Recognized partial groups retain exactly
+  their members: Steam+Xbox does not add Epic/PlayStation, and PC+Xbox does not add
+  PlayStation. Internal groups use one shared expansion helper; public platforms
+  remain atomic strings. This adds no new platform classes such as Switch.
+  This controls emitted platform mappings, not metadata evidence: generic universal
+  rows still supply expiry/reward evidence to the selected platforms, without
+  emitting a stale `universal` tuple. Platform-specific source evidence stays scoped
+  to its platform (Xbox-only metadata does not spread to an explicit PC sibling).
+  A current platform preference is **not a complete inventory** of historical scopes.
+  Weak universal fallback projects onto legitimate known historical scopes instead
+  of broadening past a known expired platform; explicit current named-platform rows
+  can extend coverage. New game/code pairs without history may remain universal.
+  Projection warnings identify the game/code and scopes requiring review before
+  broadening. Retained historical siblings can still receive current metadata scoped
+  to them; their expiration evidence never spills into an unrelated PC/console scope.
+- Output codes are uppercase, trimmed and strict five groups of five alphanumeric
+  characters. Rows are merged before tuple deduplication (`game`, `code`, `platform`).
+  MentalMars code cells concatenate inline text without inserting separators;
+  actual internal whitespace remains invalid. Reward and other text cells (MentalMars
+  and IGN tables) read like the rendered page: inline markup joins its neighbours
+  (`Key</strong>s` is "Keys"), line breaks and block elements separate words, and
+  comments/scripts are skipped.
+  Shared codes can belong to multiple games. New-code counts use game/code identity,
+  not platform expansion or source candidate counts. Archive history is also
+  game/code-wide, subject to the paired historical-provenance exception below.
+- Archive reconciliation compares ISO **timestamps** chronologically in UTC, not
+  lexically. Both `T` and space separators, `Z`/numeric offsets, and datetime objects
+  are supported; timezone-free timestamps explicitly mean UTC. The exact winning
+  raw value is retained, with the first input winning equal-instant ties.
+  Historical archive evidence takes priority; on cold discovery, all scopes of a
+  game/code share the earliest archive across its valid current source evidence.
+  Meaningful unparseable legacy text is a deterministic lexical fallback only if no timestamp
+  parses; blank/`Unknown`/`???` values provide no archive. Date-only, relative or
+  ambiguous archive text is not guessed or passed through expiry end-of-day rules.
+- BL4 supplements work without a MentalMars table. Matching records remain available
+  for metadata improvement. IGN section-wide expired labels and reward cells are
+  parsed. Polygon retains rows from positively owned generic expired code lists as
+  expired evidence, so carry-forward cannot re-advertise an old active record. These
+  rows never emit as active discoveries; there is no document-wide expired fallback.
+  IGN and Polygon preserve recognized platform scope from owned code-section headings
+  before merging repeated candidates: identity is code plus expanded scope, not code
+  alone. Main carries those scopes into separate source tables, so an expired Xbox
+  occurrence cannot expire a primary Steam/Epic sibling. Explicitly scoped Polygon
+  expired sections retain their positive expiration evidence for those platforms.
+  Named code headings, `Codes for Steam` forms and bounded platform-only subsections
+  of supported code lists use the same classifier; unrelated sections remain excluded.
+  Classification and code-section admission share the same platform-label fragments:
+  universal/all-platform labels; Xbox 360/One/Series X/S model forms (including `X|S`
+  and `X/S`); PlayStation/PS 3/4/5; PC and named Steam/Epic stores. Prefix, `Codes for`
+  and parenthesized-store forms and recognized partial groups remain bounded code-list
+  grammar, not permission to scan instructions merely mentioning a platform. No new
+  platform family is inferred.
+  Generic candidate rows retain their existing four-field shape; named/grouped rows
+  may carry an internal optional `platform` annotation, never additional public-v2
+  fields. Legacy caller exclusion sets remain per-code; main still requests all
+  candidates for metadata merging. xsmash has no platform evidence and remains
+  universal. Its seventh `createDate` argument is subtracted as an hours offset,
+  matching its helper. A year of 2030 or later is the page's own "Permanent / Unknown
+  Expiry" placeholder (`createDate(2030, 12, 31, ...)`), so it is published as
+  `Unknown`, never as a 2030 expiry date; another source's own date text still applies.
+  Earlier publications of that placeholder (an ISO timestamp in 2030 or later, whatever
+  its link) are read from history as `Unknown`, so the correction is published even for
+  codes no source lists this run.
+  Polygon and IGN list items use only their own text and strikes, excluding nested
+  items; nested child codes are parsed separately with their own reward/status.
+  Aside, navigation, footer and nested-article descendants inside an accepted item,
+  IGN table row or MentalMars table row contribute no codes, rewards, strikes or
+  status text (parsed from a copy; the shared document is not modified).
+  Discovery is positively bounded: Polygon uses its anchored code section inside
+  the main article body (or, if that anchor changes, the first positively worded BL4
+  code-list `h2` in the same body; finding none logs a WARNING); IGN uses code-list sections in the guide's `.wiki-html`
+  content. Unrelated peer/nested headings close a section rather than inheriting
+  the article title. Comments, redemption examples, related cards, navigation and
+  sidebars are not code sources; explicit foreign-game headings/rows are rejected.
+  Supported nested code subsections remain eligible, including IGN's expired lists
+  and tables. Missing containers or all-excluded candidates never open a document-wide
+  fallback, and do not cause additional requests.
+- MentalMars and IGN explicit expiration-status columns are combined with strikes and
+  section status, never overwritten by an unstruck row; an explicit `No` does not
+  un-expire a struck row or one in an expired section. Status cells are matched against a closed whitelist of
+  complete answers: `Yes`/`Y`/`X`/check marks, `Expired` (optionally `: Yes`, `on <date>`
+  or a real ISO, numeric or month-name date), `No longer active` and `Inactive` expire a row; any other cell text
+  (`No`, `Never`, `Hasn't expired`, `Expired: No`, `Not active until Jan 5`, `Valid
+  until ...`, `Unknown`, `N/A`, `-`) is not expiry evidence. When a status column
+  exists, its cell is not also scanned as free row text. A legacy `pc` (or other group) history row is
+  preserved, and its storefronts' state applies to it: each storefront's records from
+  this run, else that storefront's own retained history (current evidence ranks ahead
+  of history; carried-forward history is never treated as current evidence). If some
+  storefront has neither, the group row keeps its own history. The group
+  row is expired only when every storefront is, and it carries a concrete date only
+  when every storefront has one (the latest), so one storefront's expiry flag or date
+  never spreads to its siblings on a later run. MentalMars, IGN and Polygon
+  use the nearest unambiguous Active/Expired/Not expired heading; mixed-status titles
+  are neutral, and neutral year/cosmetic subheadings inherit their enclosing status.
+  Negated activity (`No Longer Active`, `Not Active`, `Inactive`) is expired status;
+  `Not expired`, `Not yet expired` and pending wording (`Not Active Yet`, `Not Yet Active`, `Upcoming`,
+  and, under MentalMars headings, `Not active until <date>` / `Inactive until/till/before ...`,
+  also with punctuation such as `Not Active (until Jan 5)`; `Not Active Until Further Notice`
+  is therefore treated as not yet started, while `No Longer Active ...` always means ended;
+  IGN/Polygon read only recognised code-list headings and skip such sections) remain active,
+  because expiration is sticky and must not block a code before it launches. Every
+  expiry decision in one run uses the same instant, so two scopes sharing an expiry
+  timestamp never disagree because the clock moved between checks.
+- Within applicable platform scopes, explicit expired sections/strikes (including
+  MentalMars section headings), previous expired flags (including manual marks),
+  and past unambiguous dates are not undone by active-list appearances or `Unknown`.
+  Conflicting concrete dates use the earliest expiration boundary; a concrete date
+  outranks `Never`, which outranks ambiguous/unknown text. Conflicting known rewards
+  use stable source order: MentalMars, Polygon, IGN, xsmash, then old publication.
+  Unknown rewards cannot replace known rewards. This conservative rule may retain
+  expired status if a publisher later reissues a code: reactivation needs intentional
+  maintainer review, not a weaker source's false flag.
+  Audited-invalid labels do not establish legitimate scope for universal projection.
+  An expired mark on a repaired nonoverlapping label produces an actionable WARNING
+  with game/code, old platform, archive/link lineage and replacement scopes; it is
+  **not** broadcast globally. Version 2 cannot express "universal except Xbox": if
+  preserving legitimate history leaves an active universal overlapping a blocked
+  specific platform, the run refuses with a manual-review error rather than erasing
+  history, reactivating a blocked platform or inventing exception-platform names.
+  The active-only carry-forward receives this run's inclusive generated records
+  (before any carry-forward) so an older active row cannot resurrect a newly expired scope. Direct callers combining
+  the two views should likewise pass the inclusive generated rows (captured before
+  carry-forward) as `current_records`.
+- Full English dates containing a year and ISO dates/timestamps are evaluated.
+  Date-only values expire at the end of that UTC day; offset-free timestamps use UTC.
+  `Sept 11`, `???` and `Dec 15, 2026 ?` remain ambiguous; no year/date is invented.
+  These are source designations, **not verified redemption results**.
+- Except for the retained audit-lineage exception below, each record's existing
+  `link` identifies the selected date/expiration evidence,
+  including retained `Never` or meaningful ambiguous expiry text; otherwise it uses
+  positive expiration-flag evidence, then the reward source. `Unknown`/`???` expiry
+  placeholders do not take over a known reward's origin. One link cannot represent every contributor to a
+  merged record. Attribution retains MentalMars and names the BL4 contributors.
+- After successful fetching, absent game/code pairs and unproven historical siblings
+  carry forward. Missing/empty platform sections, unknown layouts and supplement-only
+  fallback are not evidence that an old platform was invalid. Platform-repair deletion
+  authority comes only from the finite, owner-approved root `audit-platform-repairs.json` catalog:
+  159 audited mismatch rows, 156 distinct invalid lineage fingerprints in 138
+  game/code groups, all from Borderlands 2 / The Pre-Sequel. Its pinned provenance is
+  `zarmstrong/autoshift-codes` commit `15b49adc6c36af72d6d797d5ba24715fefb53f83`,
+  blob `930fefcd2285158f6bfff5acd5c593b0ce1190eb`, audited December 17, 2026.
+  Runtime checks a bounded regular-file read and a semantic digest covering every
+  approved fact, including provenance/completeness; missing/altered catalogs fail
+  closed before source/publication reads. Keep this root file beside the Python
+  module (the Dockerfile's existing `COPY .` includes it); it is not generated data.
+  Removal requires the exact game/code/platform **and archived/link lineage**, plus
+  current positive rows establishing all approved replacement platforms. Changed
+  fingerprints or current positive confirmation of an old platform preserve it.
+  An audited lineage is removed only while its catalog replacement is emitted for that
+  game/code in the same run: the catalog fact plus current replacement evidence adds
+  the replacement (including `universal`) to weak-universal projection targets beside
+  legitimate unrelated history. If that leaves an active universal over an expired
+  specific scope, the representability refusal described above applies.
+  Confirmation is per-run evidence: version 2 stores no confirmation marker, and every
+  catalog lineage's link is its game's only (MentalMars) source URL while archives are
+  game/code-wide, so a confirmed record stays field-identical to its audited lineage.
+  A later run with all replacements but no confirmation therefore applies the repair.
+  A missing code/page cannot consume its history. The catalog is not a new source,
+  permanent code/platform blacklist, complete-inventory flag or second history store.
+  Narrow provenance exception: a surviving historical scope named in that group's
+  invalid-lineage facts keeps `archived` **and** `link` together from one whole input
+  lineage, in both projection and carry-forward. Among same-platform duplicates,
+  genuine unaudited/changed lineages take precedence over audited ones; chronological
+  archive selection chooses a whole row within that class, with stable ties. Never
+  assemble a catalog fingerprint from different rows or replace its source link with
+  weak current evidence. This preserves partial -> repeated partial -> complete repair
+  equivalence without relaxing exact matching or all-replacement requirements. Reward,
+  expiration and positive flags still merge within scope; in this exception `link`
+  denotes retained historical lineage, not the latest metadata contributor. Unrelated
+  scopes keep game/code-wide archive normalization, and cold discoveries still share
+  the earliest valid current game/code timestamp. No extra persistent fields/store exist.
+  Archive/discovery/new-code identity still uses all history, including repaired
+  labels. Other missing supplemental containers remain best-effort with no unbounded
+  fallback; any unrecovered **fetch** failure or unsupported production MentalMars
+  identity aborts output/publication. The public version-2 record fields are unchanged.
+- Publication compares meaningful record fields, including corrected platform,
+  reward, expiry, expired flag, archive history and link, independent of record order.
+  Raw code spelling and duplicate counts remain significant so canonicalization and
+  duplicate-tuple cleanup publish once. Generated timestamps and diagnostic/new-code
+  counts do not trigger commits. Corrections publish even with zero newly discovered codes.
+  Failed publication leaves the local baseline intact for retry; final local writes
+  use a securely created, unique temporary file in the target directory, closed
+  before atomic replacement. The completed temporary file preserves an existing
+  target's POSIX permission mode, or uses explicit `0644` for new public-code output;
+  the process umask is never changed. The replaced file's owner and group are mirrored
+  when the process may do so (for example, a root container writing a host-owned file);
+  if only the group can be kept it is kept, and any ownership failure (including
+  `EINVAL` for unmapped IDs in user namespaces) logs a WARNING without aborting the
+  write. Mode and ownership are applied through the temporary file's open descriptor
+  (`fchmod`/`fchown`), not its path after close, so a directory owner cannot redirect them through
+  a swapped-in symlink (on Windows, which lacks `fchmod`, the mode is set by path while the
+  file is still open). Linux clears setuid/setgid bits when ownership is mirrored; those
+  bits are not restored on the JSON output. Windows has no `chown`, so ownership is left to the platform. In a user
+  namespace with a partial ID map (`/proc/self/uid_map`/`gid_map` other than the full
+  identity range), an unmapped host owner appears as the kernel overflow ID
+  (`/proc/sys/kernel/overflowuid`/`overflowgid`, normally 65534); that ID is never
+  mirrored (it would hand the file to "nobody"), the other ID still is, and a WARNING
+  is logged. A file genuinely owned by the namespace's own 65534 looks identical through
+  `stat`, so it is treated the same way: the writer keeps ownership and the WARNING
+  names the ID, rather than risk giving the file to an unrelated host principal. Outside such a namespace 65534 is an ordinary owner (e.g. `nobody`) and is
+  mirrored. On Windows, a reader holding the output without delete sharing makes
+  replacement fail (WinError 5 access denied or 32 sharing violation); it is retried briefly (up to 10 attempts,
+  about 9 seconds) before the error is raised.
+  ACLs are not mirrored. A mode-setting
+  failure aborts replacement. Failures clean up only that invocation's temporary
+  file. Concurrent local replacements are last-writer-wins, not freshness-ordered.
+  With no credentials, a successful run writes locally.
+- Local output must be a regular file in a writable directory. For container storage,
+  mount the parent data **directory**, not `shiftcodes.json` itself. A file-level bind
+  mount is a kernel mount point and cannot be atomically replaced. `EBUSY` may signal
+  this limit (but does not prove a mount); the scraper reports directory-mount guidance
+  and aborts, preserving the old file and cleaning only its own temporary file. There
+  is no non-atomic in-place fallback. Remote publication may already have succeeded
+  before a local replacement error. The GitHub Actions checkout uses an ordinary
+  data file rather than a file-level bind mount.
+- Publishing reads `shiftcodes.json` from the configured GitHub repository's `main`
+  branch once, **before scraping or building a candidate**. If the Contents API omits
+  inline data (`encoding="none"` for a large file), one additional Git Blobs API call
+  retrieves the exact frozen SHA, requiring a valid base64 body. No moving raw ref
+  or download URL is used. Small files retain the normal decoded-content path.
+  The nine data-site fetches are unchanged. The decoded remote JSON
+  is validated and supplies the authoritative baseline for migrations, metadata and
+  archive history, new-code counts, carry-forward and semantic comparison. A prior
+  local preview or stale/missing/corrupt local file cannot suppress a remote correction
+  or replace newer remote history. The fetched path and SHA are frozen for the single
+  update; concurrent remote changes cause a conflict, without refetching/retrying an
+  older candidate against a newer SHA. Read/decode/validation failures, including
+  `[]`, abort before sources or local writes. Missing PyGithub also stops before
+  scraping, fails the run (nonzero exit) and leaves local history untouched. Failed updates preserve local history.
+  The workflow also rejects failed downloads and invalid downloaded JSON rather than
+  silently erasing history. Only no-credential local runs use local history, and can
+  bootstrap missing/invalid history with a warning.
+
+The GitHub schedule is **hourly at minute 40 UTC** (`40 * * * *`), not every 40
+minutes. GitHub may delay scheduled starts. The host cron schedule is unchanged;
+container `--schedule` intervals are independent. The public `generated` timestamp
+marks the last published artifact, not a successful-scrape heartbeat.
 
 ## Docker Use
 
