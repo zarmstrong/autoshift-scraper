@@ -136,7 +136,10 @@ publication credentials are needed.
 - Output codes are uppercase, trimmed and strict five groups of five alphanumeric
   characters. Rows are merged before tuple deduplication (`game`, `code`, `platform`).
   MentalMars code cells concatenate inline text without inserting separators;
-  actual internal whitespace remains invalid. Reward cells keep human-readable spacing.
+  actual internal whitespace remains invalid. Reward and other text cells (MentalMars
+  and IGN tables) read like the rendered page: inline markup joins its neighbours
+  (`Key</strong>s` is "Keys"), line breaks and block elements separate words, and
+  comments/scripts are skipped.
   Shared codes can belong to multiple games. New-code counts use game/code identity,
   not platform expansion or source candidate counts. Archive history is also
   game/code-wide, subject to the paired historical-provenance exception below.
@@ -172,7 +175,9 @@ publication credentials are needed.
   fields. Legacy caller exclusion sets remain per-code; main still requests all
   candidates for metadata merging. xsmash has no platform evidence and remains
   universal. Its seventh `createDate` argument is subtracted as an hours offset,
-  matching its helper.
+  matching its helper. A year of 2030 or later is the page's own "Permanent / Unknown
+  Expiry" placeholder (`createDate(2030, 12, 31, ...)`), so it is published as
+  `Unknown`, never as a 2030 expiry date; another source's own date text still applies.
   Polygon and IGN list items use only their own text and strikes, excluding nested
   items; nested child codes are parsed separately with their own reward/status.
   Aside, navigation, footer and nested-article descendants inside an accepted item,

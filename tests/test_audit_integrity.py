@@ -3377,3 +3377,33 @@ def test_round18_focused_table_only_strike_never_expires_the_enclosing_item_or_r
     body = (f"<h2>Active SHiFT Codes</h2><table><tr><th>SHiFT Code</th><th>Reward</th></tr>"
             f"<tr><td>{A}</td><td>Key<del>{xbox}</del></td></tr></table>")
     assert (A, "universal", False) in _mm_rows(monkeypatch, body)
+
+
+# xsmash's own helper: `if (codeObj.isPermanent || codeObj.expiresAt.getFullYear() >= 2030)` means
+# "Permanent / Unknown Expiry"; its permanent codes use createDate(2030, 12, 31, 0, 0, 0, 0).
+@pytest.mark.parametrize("args", ["2030, 12, 31, 0, 0, 0, 0", "2031, 1, 1, 2, 45, 0, 1", "2030, 1, 1, 0, 0, 0, 5"])
+def test_xsmash_permanent_placeholder_year_is_not_an_expiry_date(monkeypatch, args):
+    response(monkeypatch, f"<script>const GOLD_KEYS_DATA = [{{code: '{A}', expires: createDate({args}), title: 'Key'}}];</script>")
+    codes = scraper.scrape_xsmash_codes(set())
+    assert (codes[0]["expires"], codes[0]["expired"]) == ("Unknown", False)
+
+
+def test_xsmash_real_dates_before_the_placeholder_year_are_kept(monkeypatch):
+    response(monkeypatch, f"<script>const GOLD_KEYS_DATA = [{{code: '{A}', expires: createDate(2029, 12, 31, 23, 0, 0, 0), title: 'Key'}}];</script>")
+    assert scraper.scrape_xsmash_codes(set())[0]["expires"] == "2029-12-31T23:00:00+00:00"
+
+
+@pytest.mark.parametrize("cell,expected", [
+    ("<strong><strong>5 Diamond Hunt Key</strong>s</strong>", "5 Diamond Hunt Keys"),
+    ("<strong>1 Golden Key</strong><br><strong>SP 1+2 Credits</strong>", "1 Golden Key SP 1+2 Credits"),
+    ("<strong>75 Golden PAX Keys</strong> <br><strong>+ 20 Diamond Keys</strong>", "75 Golden PAX Keys + 20 Diamond Keys"),
+    ("<p>Weapon Skin</p><p>Golden Keys</p>", "Weapon Skin Golden Keys"),
+    ("  3 <em>Golden</em>   Keys ", "3 Golden Keys"),
+    ("Key<!-- hidden note -->s", "Keys"),
+])
+def test_reward_cells_join_inline_markup_like_the_rendered_page(monkeypatch, cell, expected):
+    body = f"<h2>Active SHiFT Codes</h2><table><tr><th>SHiFT Code</th><th>Reward</th></tr><tr><td>{A}</td><td>{cell}</td></tr></table>"
+    response(monkeypatch, "<article><h1>Borderlands 4 SHiFT Codes</h1>" + body + "</article>", primary=True)
+    assert [r["reward"] for t in scraper.scrape_codes(scraper.webpages[0]) for r in t["codes"]] == [expected]
+    response(monkeypatch, body, source="ign")
+    assert [c["reward"] for c in scraper.scrape_ign_bl4_codes(set())] == [expected]

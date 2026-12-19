@@ -1,6 +1,7 @@
 import requests
 from bs4 import BeautifulSoup
 from bs4.dammit import EncodingDetector
+from bs4.element import CData, NavigableString, Tag
 import json, base64
 import codecs
 import re
@@ -277,6 +278,38 @@ def mentioned_games(text):
     return games
 
 
+# Elements that start a new line or block when rendered; text inside other (inline)
+# elements joins its neighbours without a separator.
+_BREAK_TAGS = frozenset({"br", "hr", "p", "div", "section", "article", "blockquote", "figure", "figcaption",
+                         "ul", "ol", "li", "dl", "dt", "dd", "table", "thead", "tbody", "tfoot", "tr", "th", "td",
+                         "h1", "h2", "h3", "h4", "h5", "h6", "pre", "address"})
+
+
+def cell_text(node):
+    """Readable text of a cell as the page renders it.
+
+    Inline markup joins its neighbours without a separator (`5 Diamond Hunt Key</strong>s` is
+    "5 Diamond Hunt Keys"); line breaks and block elements separate words; comments, scripts
+    and styles are skipped; whitespace collapses to single spaces.
+    """
+    parts = []
+
+    def walk(element):
+        for child in element.children:
+            if isinstance(child, Tag):
+                block = child.name in _BREAK_TAGS
+                if block:
+                    parts.append(" ")
+                walk(child)
+                if block:
+                    parts.append(" ")
+            elif type(child) in (NavigableString, CData):
+                parts.append(str(child))
+
+    walk(node)
+    return re.sub(r"\s+", " ", "".join(parts)).strip()
+
+
 def table_headers(table):
     first = table.find("tr")
     return [c.get_text(" ", strip=True) for c in first.find_all(["th", "td"], recursive=False)] if first else []
@@ -373,7 +406,7 @@ def scrape_codes(webpage):
             cells = content.find_all(["th", "td"], recursive=False)
             parsed = {header: (cell.get_text("", strip=False).strip()
                                if "code" in remap_dict_keys({header: None})
-                               else cell.get_text(" ", strip=True))
+                               else cell_text(cell))
                       for header, cell in zip(headers, cells)}
             parsed = cleanse_codes([parsed])[0]
             parsed["expired"] = (parsed["expired"] or content.find(["s", "strike", "del"]) is not None
@@ -1282,7 +1315,7 @@ def scrape_ign_bl4_codes(existing_codes_set):
                 # scope under neutral/broad sections; a named section still wins.
                 platform = table_platform(headings, table_headers(table))[0] or "universal"
                 fields = remap_dict_keys(dict(zip(table_headers(table), (
-                    cell.get_text(" ", strip=True) for cell in content.find_all(["th", "td"], recursive=False)))))
+                    cell_text(cell) for cell in content.find_all(["th", "td"], recursive=False)))))
             rm = re.search(r"\(([^)]+)\)", text)
             reward = fields.get("reward") or (rm.group(1).strip() if rm else "Unknown")
             expired = content.find(["s", "del", "strike"]) is not None
@@ -1417,8 +1450,14 @@ def scrape_xsmash_codes(existing_codes_set):
                         # Source helper uses one-based months, then subtracts its
                         # seventh argument (hours) from Date.UTC, including rollover.
                         dt = datetime(*date_parts, tzinfo=timezone.utc) - timedelta(hours=offset)
-                        expires_str = dt.isoformat()
-                        expired_flag = run_now() >= dt
+                        if max(date_parts[0], dt.year) >= 2030:
+                            # The page's own rule: a year of 2030 or later means
+                            # "Permanent / Unknown Expiry" (its permanent codes use
+                            # createDate(2030, 12, 31, ...)), not a real expiry date.
+                            expires_str = "Unknown"
+                        else:
+                            expires_str = dt.isoformat()
+                            expired_flag = run_now() >= dt
                     except (ValueError, OverflowError):
                         pass
 
