@@ -242,6 +242,11 @@ def section_platform(headings):
     return next((scope for heading in headings if (scope := heading_platform(heading))), None)
 
 
+def code_columns(headers):
+    """Positions of headers that name a SHiFT-code column."""
+    return [position for position, header in enumerate(headers) if "code" in remap_dict_keys({header: None})]
+
+
 def table_platform(headings, headers):
     """Section scope, else a specific code-column header; returns (scope, header_scoped).
 
@@ -336,6 +341,12 @@ def scrape_codes(webpage):
         # When no section names a specific platform, a specific code-column
         # header (e.g. "PC SHiFT Code") is dedicated scope too. Section context
         # still wins over a reused header (Pre-Sequel console tables with a PC column).
+        if len(code_columns(headers)) > 1:
+            # Several code columns (e.g. PC / Xbox / PlayStation side by side) are an
+            # unsupported layout: skip the table loudly rather than collapse its codes
+            # into one row or guess per-column scope and expiry. No source uses it today.
+            _L.warning(" Skipped table %d [%s]: several SHiFT-code columns (unsupported layout)", index, context)
+            continue
         platform, header_scoped = table_platform(headings, headers)
         explicit = platform is not None and expanded_platforms(platform) != ("universal",)
         # Compatibility for small heading-free legacy callers only. Production
@@ -546,7 +557,15 @@ def parse_expiry(value):
     return None
 
 
-def expiry_metadata(*rows):
+_RUN_NOW = None
+
+
+def run_now():
+    """The run's single evaluation instant (set by main), else the current time."""
+    return _RUN_NOW or datetime.now(timezone.utc)
+
+
+def expiry_metadata(*rows, now=None):
     # Positive expiration evidence is monotonic. Conflicting concrete dates use
     # the earliest boundary; presence in an active list never proves redeemability.
     dates = [(dt, index, row.get("expires")) for index, row in enumerate(rows)
@@ -557,7 +576,8 @@ def expiry_metadata(*rows):
         values = [row.get("expires") for row in rows if row.get("expires") and canonical_code(row.get("expires")) is None]
         expires = max(values, key=lambda value: 2 if str(value).lower() == "never" else int(useful_text(value)), default="Unknown")
     expired = any(bool(row.get("expired")) for row in rows)
-    expired = expired or any(dt <= datetime.now(timezone.utc) for dt, _, _ in dates)
+    now = now or run_now()
+    expired = expired or any(dt <= now for dt, _, _ in dates)
     return {"expires": expires, "expired": expired}
 
 
@@ -579,14 +599,16 @@ def merge_metadata(rows):
 
 def require_representable_platform_expiry(rows):
     """Version 2 has no 'universal except Xbox' representation: refuse conflicts."""
+    now = run_now()  # one instant for every scope, so a shared boundary never splits them
     grouped = {}
     for row in rows:
         code = canonical_code(row.get("code"))
         if code is not None:
             grouped.setdefault((row.get("game"), code), {}).setdefault(row.get("platform"), []).append(row)
     for pair, scopes in grouped.items():
-        if ("universal" in scopes and not expiry_metadata(*scopes["universal"])["expired"]
-                and any(expiry_metadata(*entries)["expired"] for scope, entries in scopes.items() if scope != "universal")):
+        if ("universal" in scopes and not expiry_metadata(*scopes["universal"], now=now)["expired"]
+                and any(expiry_metadata(*entries, now=now)["expired"]
+                        for scope, entries in scopes.items() if scope != "universal")):
             raise RuntimeError("Manual review required for %s/%s: active universal overlaps expired specific history; "
                                "version 2 cannot represent platform exceptions. Reconcile the source evidence/expiry scope before retrying"
                                % pair)
@@ -955,13 +977,18 @@ def list_item_own_content(item):
     """Own text/strikes of an accepted item or row, from a copy (never the shared tree).
 
     Excluded descendants (aside/nav/footer/nested article) never contribute; list
-    items also exclude nested items, which are parsed separately in their own context.
+    items also exclude nested items and rows exclude nested tables, which are parsed
+    separately in their own context.
     """
     content = deepcopy(item)
     for excluded in content.find_all(["aside", "nav", "footer", "article"]):
         excluded.extract()
     if item.name == "li":
         for nested in content.find_all("li"):
+            nested.extract()
+    if item.name == "tr":
+        # A table nested in a row is parsed separately, as its own table.
+        for nested in content.find_all("table"):
             nested.extract()
     return content
 
@@ -1107,10 +1134,15 @@ def explicitly_expired(text):
     return bool(re.search(r"\bexpired\b", text, re.I))
 
 
-NEGATED_ACTIVE = r"\b(?:not|no\s+longer)\s+active\b(?!\s+yet\b)|\binactive\b"
+# "Not active until <date>" / "Inactive until ..." announce a start, i.e. pending.
+_PENDING_START = r"[\s,:(\-\u2013\u2014]+(?:until|till|before)\b"  # not "from": "Inactive from May 1" ended
+NEGATED_ACTIVE = (r"\bno\s+longer\s+active\b(?!\s+yet\b)"  # "...until further notice" is still ended
+                  r"|\bnot\s+active\b(?!\s+yet\b)(?!" + _PENDING_START + r")"
+                  r"|\binactive\b(?!" + _PENDING_START + r")")
 
 
-PENDING = r"\bupcoming\b|\bnot\s+(?:yet\s+active|active\s+yet)\b"
+PENDING = (r"\bupcoming\b|\bnot\s+(?:yet\s+active|active\s+yet)\b"
+           r"|\b(?:not\s+active|inactive)(?=" + _PENDING_START + r")")
 
 
 _CHECKS = "\u2713\u2714\u2705"
@@ -1211,6 +1243,7 @@ def scrape_ign_bl4_codes(existing_codes_set):
         codes = []
         seen = set()
         nodes = root.find_all(["tr", "li"]) if root is not None else []
+        skipped_tables = set()
         for node in nodes:
             if (not article_owns_node(node, root)
                     or (node.name == "li" and node.find_parent("table"))):
@@ -1231,6 +1264,12 @@ def scrape_ign_bl4_codes(existing_codes_set):
             platform = section_platform(headings) or "universal"
             if node.name == "tr":
                 table = node.find_parent("table")
+                if len(code_columns(table_headers(table))) > 1:
+                    # Same unsupported layout MentalMars skips: several code columns.
+                    if id(table) not in skipped_tables:
+                        skipped_tables.add(id(table))
+                        _L.warning("IGN BL4: Skipped a table with several SHiFT-code columns (unsupported layout)")
+                    continue
                 # Same rule as MentalMars: a specific code-column header is dedicated
                 # scope under neutral/broad sections; a named section still wins.
                 platform = table_platform(headings, table_headers(table))[0] or "universal"
@@ -1367,7 +1406,7 @@ def scrape_xsmash_codes(existing_codes_set):
                         # seventh argument (hours) from Date.UTC, including rollover.
                         dt = datetime(*date_parts, tzinfo=timezone.utc) - timedelta(hours=offset)
                         expires_str = dt.isoformat()
-                        expired_flag = datetime.now(timezone.utc) >= dt
+                        expired_flag = run_now() >= dt
                     except (ValueError, OverflowError):
                         pass
 
@@ -1454,6 +1493,16 @@ def valid_baseline(document):
 
 
 def main(args):
+    """One run; every expiry decision in it uses the same instant (run_now)."""
+    global _RUN_NOW
+    _RUN_NOW = datetime.now(timezone.utc)
+    try:
+        return run_once(args)
+    finally:
+        _RUN_NOW = None
+
+
+def run_once(args):
 
     repairs = load_platform_repairs()  # Validate configuration before source/publication reads.
     publishing = bool(args.user and args.repo and args.token)

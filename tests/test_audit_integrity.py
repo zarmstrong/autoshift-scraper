@@ -3258,3 +3258,77 @@ def test_round17_alias_without_state_for_every_storefront_keeps_its_history():
     output = scraper.generateAutoshiftJSON([], baseline, True)
     scraper.carry_forward_previous_codes(output, baseline, True, current_records=[])
     assert {e["platform"]: e["expired"] for e in output[0]["codes"] if e["code"] == A} == {"pc": False, "steam": True}
+
+
+def _mm_rows(monkeypatch, body):
+    response(monkeypatch, "<article><h1>Borderlands 4 SHiFT Codes</h1>" + body + "</article>", primary=True)
+    return sorted((r["code"], t["platform"], r["expired"]) for t in scraper.scrape_codes(scraper.webpages[0]) for r in t["codes"])
+
+
+@pytest.mark.parametrize("heading", ["Not active until January 5, 2027", "Inactive until Jan 5", "Not Active Before Launch",
+                                     "Not Yet Active", "Upcoming SHiFT Codes"])
+def test_round18_pending_start_headings_are_not_expired(monkeypatch, heading):
+    body = f"<h2>{heading}</h2><table><tr><th>SHiFT Code</th><th>Reward</th></tr><tr><td>{A}</td><td>Key</td></tr></table>"
+    assert _mm_rows(monkeypatch, body) == [(A, "universal", False)]
+
+
+@pytest.mark.parametrize("heading", ["Not Active", "No Longer Active", "Inactive SHiFT Codes", "Inactive Codes",
+                                     "Inactive from May 1", "No Longer Active Since Jan 5"])
+def test_round18_negated_activity_headings_still_expire(monkeypatch, heading):
+    body = f"<h2>{heading}</h2><table><tr><th>SHiFT Code</th><th>Reward</th></tr><tr><td>{A}</td><td>Key</td></tr></table>"
+    assert _mm_rows(monkeypatch, body) == [(A, "universal", True)]
+
+
+NESTED = (f"<table><tr><th>SHiFT Code</th><th>Reward</th></tr><tr><td>{A}"
+          f"<table><tr><th>Xbox SHiFT Code</th></tr><tr><td><s>{B}</s></td></tr></table></td><td>Key</td></tr></table>")
+
+
+def test_round18_mentalmars_nested_table_is_its_own_table(monkeypatch):
+    assert _mm_rows(monkeypatch, "<h2>Active SHiFT Codes</h2>" + NESTED) == [(A, "universal", False), (B, "xbox", True)]
+
+
+def test_round18_ign_nested_table_is_its_own_table(monkeypatch):
+    response(monkeypatch, "<h2>Active SHiFT Codes</h2>" + NESTED, source="ign")
+    rows = sorted((c["code"], c.get("platform", "universal"), c["expired"]) for c in scraper.scrape_ign_bl4_codes(set()))
+    assert rows == [(A, "universal", False), (B, "xbox", True)]
+
+def test_round18_gate_no_longer_active_until_further_notice_is_expired(monkeypatch):
+    body = (f"<h2>No Longer Active Until Further Notice</h2><table><tr><th>SHiFT Code</th><th>Reward</th></tr>"
+            f"<tr><td>{A}</td><td>Key</td></tr></table>")
+    assert _mm_rows(monkeypatch, body) == [(A, "universal", True)]
+
+
+def test_round18_representability_check_uses_one_instant(monkeypatch):
+    from datetime import datetime as real_datetime
+    ticks = iter(["2027-01-04T23:59:59+00:00"] + ["2027-01-05T00:00:01+00:00"] * 50)
+
+    class Advancing(real_datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return real_datetime.fromisoformat(next(ticks))
+    monkeypatch.setattr(scraper, "datetime", Advancing)
+    rows = [dict(row(), game="Borderlands 4", platform=p, expires="2027-01-05T00:00:00+00:00") for p in ("universal", "xbox")]
+    scraper.require_representable_platform_expiry(rows)  # both agree at any single instant
+
+
+@pytest.mark.parametrize("heading", ["Not Active (until Jan 5)", "Not active, until Jan 5", "Inactive - till launch",
+                                     "Not Active Until Further Notice"])
+def test_round18_gate2_punctuated_pending_start_is_not_expired(monkeypatch, heading):
+    body = f"<h2>{heading}</h2><table><tr><th>SHiFT Code</th><th>Reward</th></tr><tr><td>{A}</td><td>Key</td></tr></table>"
+    assert _mm_rows(monkeypatch, body) == [(A, "universal", False)]
+
+
+@pytest.mark.parametrize("row", [f"<td>{A}</td><td><s>{B}</s></td><td>{C}</td><td>Key</td>",
+                                 f"<td colspan='3'>{A}</td><td>Key</td>", f"<td>{A}</td><td>{A}</td><td>{C} (expired)</td><td>Key</td>"])
+@pytest.mark.parametrize("source", ["ign", "mentalmars"])
+def test_round18_several_code_columns_are_skipped_loudly_not_guessed(monkeypatch, caplog, source, row):
+    """Gate r18 (3 failing passes on per-column parsing): the layout is refused, never collapsed or guessed."""
+    table_html = ("<table><tr><th>PC SHiFT Code</th><th>Xbox SHiFT Code</th><th>PlayStation SHiFT Code</th><th>Reward</th></tr>"
+                  f"<tr>{row}</tr></table>")
+    if source == "ign":
+        response(monkeypatch, "<h2>Active SHiFT Codes</h2>" + table_html, source="ign")
+        rows = scraper.scrape_ign_bl4_codes(set())
+    else:
+        rows = _mm_rows(monkeypatch, "<h2>Active SHiFT Codes</h2>" + table_html)
+    assert rows == []
+    assert "several SHiFT-code columns" in caplog.text

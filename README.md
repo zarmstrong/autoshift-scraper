@@ -101,9 +101,12 @@ publication credentials are needed.
   When no enclosing section names a specific platform (neutral sections, a broad
   all-platform article title, or no heading at all), a specific code-column header
   such as `PC SHiFT Code` (only the code column's own header; `Xbox Reward` does not
-  scope a table) is likewise explicit, authoritative scope, so a generic
+  scope a table; a table with several code columns side by side, e.g. PC / Xbox /
+  PlayStation, is an unsupported layout: MentalMars and IGN skip it with a WARNING
+  rather than collapse its codes or guess each column's scope and expiry) is likewise explicit, authoritative scope, so a generic
   occurrence elsewhere cannot add `universal`; broad all-platform headers stay
-  generic. A named section still wins over a reused column header. MentalMars
+  generic. A named section still wins over a reused column header. A table nested
+  inside a row is parsed as its own table, never as part of the enclosing row. MentalMars
   tables and IGN table rows use this same rule, and IGN carries the header scope
   through candidate merging into main, so an `Xbox SHiFT Code` column under a generic
   `Expired SHiFT Codes` heading expires only Xbox. Polygon parses list items only
@@ -198,8 +201,14 @@ publication credentials are needed.
   use the nearest unambiguous Active/Expired/Not expired heading; mixed-status titles
   are neutral, and neutral year/cosmetic subheadings inherit their enclosing status.
   Negated activity (`No Longer Active`, `Not Active`, `Inactive`) is expired status;
-  `Not expired`, `Not yet expired` and pending wording (`Not Active Yet`, `Not Yet Active`, `Upcoming`) remain active,
-  because expiration is sticky and must not block a code before it launches.
+  `Not expired`, `Not yet expired` and pending wording (`Not Active Yet`, `Not Yet Active`, `Upcoming`,
+  and, under MentalMars headings, `Not active until <date>` / `Inactive until/till/before ...`,
+  also with punctuation such as `Not Active (until Jan 5)`; `Not Active Until Further Notice`
+  is therefore treated as not yet started, while `No Longer Active ...` always means ended;
+  IGN/Polygon read only recognised code-list headings and skip such sections) remain active,
+  because expiration is sticky and must not block a code before it launches. Every
+  expiry decision in one run uses the same instant, so two scopes sharing an expiry
+  timestamp never disagree because the clock moved between checks.
 - Within applicable platform scopes, explicit expired sections/strikes (including
   MentalMars section headings), previous expired flags (including manual marks),
   and past unambiguous dates are not undone by active-list appearances or `Unknown`.
