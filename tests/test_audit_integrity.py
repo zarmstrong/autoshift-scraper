@@ -3407,3 +3407,51 @@ def test_reward_cells_join_inline_markup_like_the_rendered_page(monkeypatch, cel
     assert [r["reward"] for t in scraper.scrape_codes(scraper.webpages[0]) for r in t["codes"]] == [expected]
     response(monkeypatch, body, source="ign")
     assert [c["reward"] for c in scraper.scrape_ign_bl4_codes(set())] == [expected]
+
+
+
+def _published(code, **extra):
+    return dict(dict(code=code, type="shift", game="Borderlands 4", platform="universal", reward="1 Key",
+                     archived="2025-01-01T00:00:00+00:00", expires="Unknown", expired=False,
+                     link="https://xsmashx88x.github.io/bl4shiftcodes/"), **extra)
+
+
+def _run_main_with_xsmash(tmp_path, monkeypatch, baseline, page):
+    """Real xsmash parser + main; publication goes to an offline fake (returns whether it updated)."""
+    (tmp_path / "data").mkdir(exist_ok=True)
+    output = tmp_path / "data" / "shiftcodes.json"
+    output.write_text(json.dumps(baseline))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(scraper, "DIRNAME", str(tmp_path))
+    monkeypatch.setattr(scraper, "scrape_codes", lambda page: [])
+    for name in ["scrape_polygon_bl4_codes", "scrape_ign_bl4_codes"]:
+        monkeypatch.setattr(scraper, name, lambda existing: [])
+    response(monkeypatch, page)
+    github, remote = fake_publisher(monkeypatch, baseline)
+    scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
+    return json.loads(output.read_text()), remote.update_file.called
+
+
+@pytest.mark.parametrize("old_link", ["https://xsmashx88x.github.io/bl4shiftcodes/",
+                                      "https://mentalmars.com/game-news/borderlands-4-shift-codes/"])
+def test_published_permanent_placeholder_is_replaced_and_republished(tmp_path, monkeypatch, old_link):
+    """Earlier runs (this branch before the fix, and master, which links it to MentalMars)
+    published xsmash's 2030 placeholder as a timestamp; history must not keep it alive."""
+    baseline = previous(_published(A, expires="2030-12-31T00:00:00+00:00", link=old_link))
+    page = f"<script>const GOLD_KEYS_DATA = [{{code: '{A}', expires: createDate(2030, 12, 31, 0, 0, 0, 0), title: '1 Key'}}];</script>"
+    output, published = _run_main_with_xsmash(tmp_path, monkeypatch, baseline, page)
+    assert [(c["expires"], c["expired"]) for c in output[0]["codes"] if c["code"] == A] == [("Unknown", False)]
+    assert published, "the corrected placeholder is a semantic change and must be published"
+
+
+def test_published_placeholder_is_cleaned_even_when_no_source_lists_the_code(tmp_path, monkeypatch):
+    baseline = previous(_published(A, expires="2031-01-01T01:45:00+00:00"))
+    output, _ = _run_main_with_xsmash(tmp_path, monkeypatch, baseline, "<script>const GOLD_KEYS_DATA = [];</script>")
+    assert [c["expires"] for c in output[0]["codes"] if c["code"] == A] == ["Unknown"]
+
+
+def test_human_2030_date_text_and_earlier_timestamps_are_not_placeholders():
+    assert not scraper.is_permanent_expiry_placeholder("Dec 31, 2030")
+    assert not scraper.is_permanent_expiry_placeholder("2029-12-31T23:00:00+00:00")
+    assert not scraper.is_permanent_expiry_placeholder("2030-12-31")
+    assert scraper.is_permanent_expiry_placeholder("2030-12-31T00:00:00+00:00")

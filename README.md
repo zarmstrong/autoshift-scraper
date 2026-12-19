@@ -178,6 +178,9 @@ publication credentials are needed.
   matching its helper. A year of 2030 or later is the page's own "Permanent / Unknown
   Expiry" placeholder (`createDate(2030, 12, 31, ...)`), so it is published as
   `Unknown`, never as a 2030 expiry date; another source's own date text still applies.
+  Earlier publications of that placeholder (an ISO timestamp in 2030 or later, whatever
+  its link) are read from history as `Unknown`, so the correction is published even for
+  codes no source lists this run.
   Polygon and IGN list items use only their own text and strikes, excluding nested
   items; nested child codes are parsed separately with their own reward/status.
   Aside, navigation, footer and nested-article descendants inside an accepted item,

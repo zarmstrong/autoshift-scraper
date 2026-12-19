@@ -590,6 +590,29 @@ def parse_expiry(value):
     return None
 
 
+# xsmash renders any year >= 2030 as "Permanent / Unknown Expiry" (its permanent codes use
+# createDate(2030, 12, 31, ...)); such a year is a placeholder, never a real expiry date.
+XSMASH_PERMANENT_YEAR = 2030
+
+
+def is_permanent_expiry_placeholder(value):
+    """True for a machine timestamp (ISO date + time, which only the xsmash parser
+    produces) in xsmash's placeholder year or later. Human date text such as a
+    source's own "Dec 31, 2030" is not a placeholder."""
+    return (isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}.*", value.strip()) is not None
+            and (dt := parse_expiry(value)) is not None and dt.year >= XSMASH_PERMANENT_YEAR)
+
+
+def without_permanent_expiry_placeholders(document):
+    """A copy of published history whose xsmash placeholder timestamps read "Unknown",
+    so an earlier publication of the placeholder can't outrank this run's evidence."""
+    document = deepcopy(document)
+    for record in (document[0].get("codes", []) if document else []):
+        if isinstance(record, dict) and is_permanent_expiry_placeholder(record.get("expires")):
+            record["expires"] = "Unknown"
+    return document
+
+
 _RUN_NOW = None
 
 
@@ -1450,7 +1473,7 @@ def scrape_xsmash_codes(existing_codes_set):
                         # Source helper uses one-based months, then subtracts its
                         # seventh argument (hours) from Date.UTC, including rollover.
                         dt = datetime(*date_parts, tzinfo=timezone.utc) - timedelta(hours=offset)
-                        if max(date_parts[0], dt.year) >= 2030:
+                        if max(date_parts[0], dt.year) >= XSMASH_PERMANENT_YEAR:
                             # The page's own rule: a year of 2030 or later means
                             # "Permanent / Unknown Expiry" (its permanent codes use
                             # createDate(2030, 12, 31, ...)), not a real expiry date.
@@ -1629,18 +1652,21 @@ def run_once(args):
                                  platform_authoritative=True,
                                  platform_explicit=expanded_platforms(scope) != ("universal",))
                             for scope, candidates in scoped_rows.items()])
-    codes_inc_expired = generateAutoshiftJSON(code_tables, previous_codes, True, repair_catalog=repairs)
-    codes_excl_expired = generateAutoshiftJSON(code_tables, previous_codes, False, repair_catalog=repairs)
+    # History for merging; previous_codes stays as published, so a cleaned-up
+    # placeholder still counts as a semantic change to publish.
+    history = without_permanent_expiry_placeholders(previous_codes)
+    codes_inc_expired = generateAutoshiftJSON(code_tables, history, True, repair_catalog=repairs)
+    codes_excl_expired = generateAutoshiftJSON(code_tables, history, False, repair_catalog=repairs)
     # This run's generated records only: carried-forward history is not current evidence.
     generated_records = list(codes_inc_expired[0]["codes"])
 
     # Keep previously published codes that no source returned this run
     confirmed = current_named_platforms(code_tables)
     carried_count = carry_forward_previous_codes(
-        codes_inc_expired, previous_codes, True, platform_mappings=authoritative_platforms(code_tables),
+        codes_inc_expired, history, True, platform_mappings=authoritative_platforms(code_tables),
         repair_catalog=repairs, confirmed_platforms=confirmed
     )
-    carry_forward_previous_codes(codes_excl_expired, previous_codes, False,
+    carry_forward_previous_codes(codes_excl_expired, history, False,
                                  platform_mappings=authoritative_platforms(code_tables), repair_catalog=repairs,
                                  current_records=generated_records, confirmed_platforms=confirmed)
     if carried_count:
