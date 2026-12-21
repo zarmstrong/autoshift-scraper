@@ -103,7 +103,8 @@ def test_malformed_redirect_is_fatal_not_a_parser_fallback(monkeypatch, location
         else:
             getattr(scraper, name)(set())
     assert "attempt 1/3" in str(exc.value)
-    assert "not publishing" in str(exc.value)
+    # Issue #32 (fail forward): a redirect error is a skippable fetch failure.
+    assert "skipping this source for this run" in str(exc.value)
     assert len(calls) == 1
     sleep.assert_not_called()
 
