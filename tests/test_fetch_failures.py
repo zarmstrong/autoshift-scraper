@@ -67,7 +67,9 @@ def test_retry_diagnostics_do_not_expose_credentials(monkeypatch, caplog):
     assert "attempt 1/3" in caplog.text
     assert "attempt 2/3" in caplog.text
     assert "attempt 3/3" in caplog.text
-    assert "not publishing" in str(exc.value)
+    # Issue #32 (fail forward): the unrecovered source is skipped, not the whole run.
+    assert "skipping this source for this run" in str(exc.value)
+    assert "not publishing" not in str(exc.value)
 
 
 @pytest.mark.parametrize("name", [
@@ -101,9 +103,11 @@ def empty_source_html(url):
             "No new codes</article></div></body></html>").encode()
 
 
-@pytest.mark.parametrize("version", [None, "0.1", "1", "2"])
-@pytest.mark.parametrize("failed_source", ["mentalmars.com", "polygon.com", "ign.com", "github.io"])
-def test_main_never_publishes_after_unrecovered_fetch(monkeypatch, tmp_path, failed_source, version):
+ALL_SOURCE_HOSTS = ["mentalmars.com", "polygon.com", "ign.com", "github.io"]
+
+
+def offline_main_setup(monkeypatch, tmp_path, version, failed_sources):
+    """One configured MentalMars page plus the three secondaries, all offline."""
     (tmp_path / "data").mkdir()
     output = tmp_path / "data" / "shiftcodes.json"
     meta = {} if version is None else {"version": version}
@@ -112,6 +116,7 @@ def test_main_never_publishes_after_unrecovered_fetch(monkeypatch, tmp_path, fai
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(scraper, "DIRNAME", str(tmp_path))
     monkeypatch.setattr(scraper, "webpages", scraper.webpages[:1])
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     github = Mock()
     repo = github.return_value.get_repo.return_value
     repo.get_contents.return_value = SimpleNamespace(
@@ -122,7 +127,7 @@ def test_main_never_publishes_after_unrecovered_fetch(monkeypatch, tmp_path, fai
 
     def get(url, **kwargs):
         calls.append(url)
-        if failed_source in url:
+        if any(source in url for source in failed_sources):
             raise scraper.requests.ConnectionError("offline failure")
         response = scraper.requests.Response()
         response.status_code = 200
@@ -132,15 +137,49 @@ def test_main_never_publishes_after_unrecovered_fetch(monkeypatch, tmp_path, fai
 
     monkeypatch.setattr(scraper.requests, "get", get)
     monkeypatch.setattr(time, "sleep", delays.append)
+    return output, previous, github, repo, calls, delays
+
+
+@pytest.mark.parametrize("version", [None, "0.1", "1", "2"])
+@pytest.mark.parametrize("failed_source", ALL_SOURCE_HOSTS)
+def test_main_publishes_other_sources_after_one_unrecovered_fetch(monkeypatch, tmp_path, failed_source, version):
+    # Rewritten for issue #32 (fail forward); was test_main_never_publishes_after_unrecovered_fetch.
+    # One unreachable source is skipped: the run still publishes and exits normally.
+    output, previous, github, repo, calls, delays = offline_main_setup(
+        monkeypatch, tmp_path, version, [failed_source])
     # Inert truthy placeholders exercise the publication branch without any credentials.
     args = SimpleNamespace(user="unused", repo="unused", token="unused")
-    with pytest.raises(getattr(scraper, "SourceFetchError", RuntimeError)):
+    scraper.main(args)
+    repo.get_contents.assert_called_once_with("shiftcodes.json", ref="main")
+    written = json.loads(output.read_text())
+    assert written[0]["meta"]["version"] == "2"
+    if version == "2":
+        repo.update_file.assert_not_called()  # nothing meaningful changed
+    else:
+        repo.update_file.assert_called_once()
+        assert repo.update_file.call_args.args[1] == "migrated shiftcodes file"
+        assert repo.update_file.call_args.args[3] == "unused-sha"
+    assert sum(failed_source in url for url in calls) == 3
+    assert all(sum(host in url for url in calls) == 1 for host in ALL_SOURCE_HOSTS if host != failed_source)
+    assert delays == [1, 2]
+
+
+@pytest.mark.parametrize("version", [None, "0.1", "1", "2"])
+def test_main_never_publishes_when_every_source_fetch_fails(monkeypatch, tmp_path, version):
+    # Issue #32: the old "never publish after an unrecovered fetch" contract now
+    # applies only when every source is unreachable.
+    output, previous, github, repo, calls, delays = offline_main_setup(
+        monkeypatch, tmp_path, version, ALL_SOURCE_HOSTS)
+    args = SimpleNamespace(user="unused", repo="unused", token="unused")
+    with pytest.raises(getattr(scraper, "SourceOutageError", RuntimeError)) as exc:
         scraper.main(args)
+    assert "All 4 sources" in str(exc.value)
     repo.get_contents.assert_called_once_with("shiftcodes.json", ref="main")
     repo.update_file.assert_not_called()
     assert output.read_text() == previous
-    assert sum(failed_source in url for url in calls) == 3
-    assert delays == [1, 2]
+    assert all(sum(host in url for url in calls) == 3 for host in ALL_SOURCE_HOSTS)
+    assert len(calls) == 12
+    assert delays == [1, 2] * 4
 
 
 @pytest.mark.parametrize("persistent", [False, True])
@@ -184,10 +223,13 @@ def test_response_body_reset_uses_same_retry_budget(monkeypatch, persistent):
 
 @pytest.mark.parametrize("version", [None, "0.1", "1"])
 def test_failed_scrape_keeps_migration_pending_for_next_success(monkeypatch, tmp_path, version):
+    # Rewritten for issue #32: a "failed" run is now one where every source is
+    # unreachable (a single skipped source still publishes; see the next test).
     (tmp_path / "data").mkdir()
     output = tmp_path / "data" / "shiftcodes.json"
     meta = {} if version is None else {"version": version}
     output.write_text(json.dumps([{"meta": meta, "codes": []}]))
+    original = output.read_bytes()
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(scraper, "DIRNAME", str(tmp_path))
     monkeypatch.setattr(scraper, "webpages", scraper.webpages[:1])
@@ -199,7 +241,7 @@ def test_failed_scrape_keeps_migration_pending_for_next_success(monkeypatch, tmp
     failing = True
 
     def get(url, **kwargs):
-        if failing and "polygon.com" in url:
+        if failing:
             raise scraper.requests.ConnectionError("offline failure")
         response = scraper.requests.Response()
         response.status_code = 200
@@ -210,10 +252,11 @@ def test_failed_scrape_keeps_migration_pending_for_next_success(monkeypatch, tmp
     monkeypatch.setattr(scraper.requests, "get", get)
     monkeypatch.setattr(time, "sleep", lambda delay: None)
     args = SimpleNamespace(user="unused", repo="unused", token="unused")
-    with pytest.raises(scraper.SourceFetchError):
+    with pytest.raises(getattr(scraper, "SourceOutageError", RuntimeError)):
         scraper.main(args)
     repo.update_file.assert_not_called()
     repo.get_contents.assert_called_once_with("shiftcodes.json", ref="main")
+    assert output.read_bytes() == original  # migration still pending, nothing written
     github.reset_mock()
     failing = False
     scraper.main(args)
@@ -223,6 +266,22 @@ def test_failed_scrape_keeps_migration_pending_for_next_success(monkeypatch, tmp
     published = json.loads(repo.update_file.call_args.args[2])
     assert published[0]["meta"]["version"] == "2"
     assert published[0]["meta"]["newcodecount"] == 0
+
+
+@pytest.mark.parametrize("version", [None, "0.1", "1"])
+@pytest.mark.parametrize("failed_source", ALL_SOURCE_HOSTS)
+def test_migration_publishes_when_only_one_source_is_skipped(monkeypatch, tmp_path, version, failed_source):
+    # Issue #32: a partial (fail-forward) run is a successful run, so a pending
+    # migration publishes on it instead of waiting for every source to recover.
+    output, previous, github, repo, calls, delays = offline_main_setup(
+        monkeypatch, tmp_path, version, [failed_source])
+    scraper.main(SimpleNamespace(user="unused", repo="unused", token="unused"))
+    repo.update_file.assert_called_once()
+    assert repo.update_file.call_args.args[1] == "migrated shiftcodes file"
+    published = json.loads(repo.update_file.call_args.args[2])
+    assert published[0]["meta"]["version"] == "2"
+    assert published[0]["meta"]["newcodecount"] == 0
+    assert json.loads(output.read_text())[0]["meta"]["version"] == "2"
 
 
 @pytest.mark.parametrize("version", [None, "0.1", "1"])

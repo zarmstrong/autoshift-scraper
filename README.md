@@ -55,22 +55,87 @@ retry. Parsing never triggers a fetch retry. These are Requests inactivity
 timeouts, not a total wall-clock deadline;
 DNS resolution and a server that keeps sending data can take longer.
 
-An unrecovered fetch from **any** source raises `SourceFetchError`, stops the
-run unsuccessfully and prevents publishing partial scrape results. This includes
-the supplementary BL4 sources, which previously swallowed request failures.
-Their best-effort parser-error/empty-page behavior remains: an HTTP-success
-empty or unparseable page is logged and published history is retained. This does
-not certify source completeness. The version-2 output schema is unchanged.
-Fetching runs outside parser fallback;
-unexpected fetch-library exceptions are sanitized fatal errors, never retried.
-Migrations are prepared in memory and
-saved with the final successful scrape, so an aborted run leaves legacy files
-unchanged and the next run can still publish a migration-only update.
-With `--schedule`, a failed initial scrape exits before starting the scheduler
-(the existing startup behavior); a later scheduled job failure leaves the
-scheduler running for the next interval. Fetch diagnostics identify the source,
-attempt and exception type (plus HTTP status when available), without logging
-URL userinfo, query strings, fragments or raw request exception messages.
+### Fail forward: one unreachable source does not block the others
+
+An unrecovered fetch (`SourceFetchError`: connection errors and timeouts after
+their 3 attempts, and TLS, proxy, HTTP, invalid-URL and redirect errors at once)
+**skips only that source for this run**. Each of the six MentalMars pages and each
+of Polygon, IGN and xsmash is a separate source. The run logs a WARNING naming the
+source (without credentials or query string) and continues with the others; no extra
+retries or requests are made. Everything else stays fatal exactly as before: parser
+errors, an unsupported MentalMars layout, a bad repair catalog, baseline and
+publication errors. Fetching still runs outside parser fallback, and unexpected
+fetch-library exceptions are sanitized fetch failures that are never retried.
+The supplementary BL4 parsers keep their best-effort parser-error and empty-page
+behavior: an HTTP-success page that is empty or can't be parsed is logged, and
+published history is kept. This does not certify that a source is complete.
+The version-2 output schema is unchanged.
+
+**What stays unchanged.** A skipped source's codes are *frozen* for that run: every
+`(game, code)` pair with **any** published record whose `link` is exactly that
+source's configured URL. Current rows for frozen pairs are dropped from **every**
+source before generation, so their published records are carried forward
+unchanged (same platform rows, `reward`, `expires`, `expired`, `link` and
+`archived`). This is deliberate. A partial view of a code (for example, a secondary
+that lists it under a different platform or reward) must not rescope, re-expire or
+repair it, and an audited platform repair must not fire, while its main source is
+missing. Updates for frozen pairs wait for the next run that fetches the source.
+The one change still allowed is time-based expiry: a carried record whose concrete
+expiry date has passed is marked expired, as for any carried record. (Frozen records
+go through the same carry-forward step as any code no source lists, so its existing
+history clean-ups, such as reading an xsmash 2030 placeholder as `Unknown`, apply
+too; for files this scraper wrote they change nothing else.) Codes that are
+not in published history publish normally, and pairs whose history links only to
+sources that were fetched update normally. A run that fetches every source produces
+the same output as before.
+
+**Run status and the outage clock.** For each source, the scraper tracks the
+time since its **last successful fetch** (not a count of runs):
+
+- Under the threshold, the run publishes the other sources' updates and **exits 0**.
+  On GitHub Actions (`GITHUB_ACTIONS=true`) it also prints a `::warning::`
+  annotation for each skipped source.
+- Once a skipped source has been unreachable for `--outage-alert-hours` (default
+  **6**) since its last successful fetch, the run still publishes and writes the
+  partial update first. It then prints an `::error::` annotation and raises
+  `SourceOutageError`, so the job **fails (non-zero exit)** and the outage is visible.
+  A successful fetch resets that source's clock.
+- If **every** source is unreachable, the run fails closed. Nothing is generated,
+  published or written (a pending format migration stays pending), and it raises
+  `SourceOutageError` at once, whatever the threshold.
+
+The clock lives in a small JSON file outside the public `shiftcodes.json` schema:
+`source-state.json` next to the output file (`data/source-state.json` by default;
+override it with `--source-state PATH`). Its format is `{"version": 1, "sources":
+{url: {"last_success": iso, "failing_since": iso}}}`. It is written atomically
+whenever a fetch outcome was recorded, including runs that later fail. A write
+failure is logged as an ERROR and does not fail the run by itself. Only the
+sources fetched in the run are updated; entries for other URLs are kept. A missing,
+unreadable, non-JSON or wrongly shaped file, or an entry with an unparseable or
+future timestamp, counts as *no history* (with a WARNING). It is never an immediate
+alert: the clock starts at that failure. The scheduled workflow restores and saves
+`data/source-state.json` with the Actions cache (`actions/cache/restore` and
+`actions/cache/save`, saved even when the run fails), so the clock survives
+between runs. If the cache is evicted, the clock simply restarts.
+
+**Diagnostics.** Each failed attempt's log line (and the `SourceFetchError`
+message) names the source, the attempt and the exception type, plus the HTTP
+status when there is one. It also gives the root cause per address family, for
+example `failed (ConnectionError: IPv4 ECONNREFUSED; IPv6 ENETUNREACH)`, or
+`DNS EAI_NONAME` for a name-resolution failure. urllib3 re-raises only the last
+address's error, which would hide an IPv4 refusal behind IPv6 "network
+unreachable"; during each request the scraper records every address's
+connect error itself. Other failures report the errno of their underlying socket
+error, when there is one. Logs never include URL userinfo, query strings,
+fragments, IP addresses or raw exception messages.
+
+Migrations are prepared in memory and saved with the final write of a run that
+generates output (including a partial, fail-forward run), so an all-sources-down
+run leaves legacy files unchanged and a later run can still publish a
+migration-only update. With `--schedule`, a failed initial run (including a
+`SourceOutageError`) exits before starting the scheduler (the existing startup
+behavior); a later scheduled job failure leaves the scheduler running for the
+next interval, the same as other failures.
 
 `python -m pytest tests/ -q` runs the regression tests entirely offline, using
 fixture responses, patched HTTP calls and fake sleeps. No source requests or
@@ -251,8 +316,8 @@ publication credentials are needed.
   positive expiration-flag evidence, then the reward source. `Unknown`/`???` expiry
   placeholders do not take over a known reward's origin. One link cannot represent every contributor to a
   merged record. Attribution retains MentalMars and names the BL4 contributors.
-- After successful fetching, absent game/code pairs and unproven historical siblings
-  carry forward. Missing/empty platform sections, unknown layouts and supplement-only
+- After fetching, absent game/code pairs, unproven historical siblings and every
+  pair frozen by a skipped (unreachable) source carry forward. Missing/empty platform sections, unknown layouts and supplement-only
   fallback are not evidence that an old platform was invalid. Platform-repair deletion
   authority comes only from the finite, owner-approved root `audit-platform-repairs.json` catalog:
   159 audited mismatch rows, 156 distinct invalid lineage fingerprints in 138
@@ -291,8 +356,11 @@ publication credentials are needed.
   the earliest valid current game/code timestamp. No extra persistent fields/store exist.
   Archive/discovery/new-code identity still uses all history, including repaired
   labels. Other missing supplemental containers remain best-effort with no unbounded
-  fallback; any unrecovered **fetch** failure or unsupported production MentalMars
-  identity aborts output/publication. The public version-2 record fields are unchanged.
+  fallback. An unsupported production MentalMars identity aborts output and
+  publication. An unrecovered **fetch** failure skips only that source: its
+  published pairs are frozen for the run (no catalog repair or rescoping fires
+  for them), and only a run where every source fails aborts output and
+  publication (see "Fail forward" above). The public version-2 record fields are unchanged.
 - Publication compares meaningful record fields, including corrected platform,
   reward, expiry, expired flag, archive history and link, independent of record order.
   Raw code spelling and duplicate counts remain significant so canonicalization and

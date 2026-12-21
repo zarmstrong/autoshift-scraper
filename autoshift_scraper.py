@@ -10,12 +10,17 @@ import tempfile
 import stat
 import errno
 import hashlib
+import math
 import os
+import socket
+import threading
 from copy import deepcopy
 from datetime import datetime, timezone, timedelta
 from os import path, makedirs
 from pathlib import Path
 from urllib.parse import urlsplit
+
+import urllib3.util.connection as urllib3_connection
 
 try:
     from github import Github
@@ -123,7 +128,111 @@ SOURCE_FETCH_ATTEMPTS = len(SOURCE_FETCH_BACKOFF) + 1
 
 
 class SourceFetchError(RuntimeError):
-    """An unrecovered source fetch: never publish a partial scrape."""
+    """An unrecovered fetch of one source; run_once skips that source for this run."""
+
+
+class SourceOutageError(RuntimeError):
+    """A source stayed unreachable past --outage-alert-hours, or every source failed."""
+
+
+def display_source_url(url):
+    """The source URL without userinfo, port, query string or fragment (safe to log)."""
+    source = urlsplit(url)
+    return source._replace(netloc=source.hostname or "", query="", fragment="").geturl()
+
+
+def _gai_error_names():
+    """getaddrinfo error codes (negative on Linux, so not in errno.errorcode)."""
+    names = {}
+    for name in sorted(name for name in dir(socket) if name.startswith("EAI_")):
+        names.setdefault(getattr(socket, name), name)
+    return names
+
+
+_GAI_ERROR_NAMES = _gai_error_names()
+
+# Per-thread connect-failure recorder, active only inside fetch_source_page's GET.
+_FETCH_DIAGNOSTICS = threading.local()
+
+
+def _error_name(error):
+    """Symbolic errno (ECONNREFUSED, EAI_NONAME, ...), else the exception class name."""
+    code = getattr(error, "errno", None)
+    if isinstance(error, socket.gaierror) and isinstance(code, int):
+        return _GAI_ERROR_NAMES.get(code, type(error).__name__)
+    if isinstance(code, int) and code in errno.errorcode:
+        return errno.errorcode[code]
+    return type(error).__name__
+
+
+def _family_label(family):
+    if family == socket.AF_INET:
+        return "IPv4"
+    if family == socket.AF_INET6:
+        return "IPv6"
+    return getattr(family, "name", str(family))
+
+
+def _recording_create_connection(original):
+    """urllib3's create_connection, one original call per resolved address.
+
+    urllib3 re-raises only the last address's OSError, which hides e.g. an IPv4
+    refusal behind IPv6 "network unreachable". Same resolution and address order;
+    TLS, SNI and Host headers still use the connection's host, not the address.
+    """
+    def create_connection(address, *args, **kwargs):
+        calls = getattr(_FETCH_DIAGNOSTICS, "calls", None)
+        record = {"failures": [], "connected": False}
+        if calls is not None:
+            calls.append(record)
+        host, port = address
+        if host.startswith("["):
+            host = host.strip("[]")
+        try:
+            host.encode("idna")
+        except UnicodeError:
+            return original(address, *args, **kwargs)  # its own LocationParseError
+        try:
+            resolved = socket.getaddrinfo(host, port, urllib3_connection.allowed_gai_family(), socket.SOCK_STREAM)
+        except socket.gaierror as error:
+            record["failures"].append(("DNS", error))
+            raise
+        last = None
+        for family, _, _, _, sockaddr in resolved:
+            ip = sockaddr[0]
+            if family == socket.AF_INET6 and len(sockaddr) > 3 and sockaddr[3]:
+                ip = f"{ip}%{sockaddr[3]}"  # keep a link-local scope id
+            try:
+                sock = original((ip, port), *args, **kwargs)
+            except OSError as error:
+                record["failures"].append((family, error))
+                last = error
+                continue
+            record["connected"] = True
+            return sock
+        if last is not None:
+            raise last
+        raise OSError("getaddrinfo returns an empty list")
+    return create_connection
+
+
+def fetch_failure_summary(error, calls=()):
+    """Sanitized root cause: per-family connect errors, else the chained errno name.
+
+    Never raw exception messages or addresses (they can echo URLs/credentials).
+    """
+    last = calls[-1] if calls else None
+    if last is not None and not last["connected"] and last["failures"]:
+        return "; ".join(("DNS" if family == "DNS" else _family_label(family)) + " " + _error_name(failure)
+                         for family, failure in last["failures"])
+    seen = set()
+    current = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, OSError) and isinstance(current.errno, int):
+            return ("DNS " if isinstance(current, socket.gaierror) else "") + _error_name(current)
+        current = current.__cause__ or current.__context__
+    return ""
 
 
 def fetch_source_page(url):
@@ -132,21 +241,26 @@ def fetch_source_page(url):
     Only explicit transport failures are retried, not proxy/TLS/HTTP errors.
     Timeouts bound connect/read inactivity, not total elapsed request time.
     """
-    source = urlsplit(url)
     # Do not log userinfo, query strings, fragments, or raw request exceptions.
-    display_url = source._replace(
-        netloc=source.hostname or "", query="", fragment=""
-    ).geturl()
+    display_url = display_source_url(url)
     _L.info("Requesting source page: %s", display_url)
     for attempt in range(1, SOURCE_FETCH_ATTEMPTS + 1):
         response = None
+        calls = []
         try:
-            response = requests.get(
-                url,
-                timeout=SOURCE_FETCH_TIMEOUT,
-                headers={"User-Agent": "autoshift-scraper/1.0"},
-                stream=True,
-            )
+            original = urllib3_connection.create_connection
+            _FETCH_DIAGNOSTICS.calls = calls
+            urllib3_connection.create_connection = _recording_create_connection(original)
+            try:
+                response = requests.get(
+                    url,
+                    timeout=SOURCE_FETCH_TIMEOUT,
+                    headers={"User-Agent": "autoshift-scraper/1.0"},
+                    stream=True,
+                )
+            finally:
+                urllib3_connection.create_connection = original
+                _FETCH_DIAGNOSTICS.calls = None
             # Reject HTTP errors before reading a potentially broken or stalled body.
             response.raise_for_status()
             # Consume successful bodies inside this same retry budget.
@@ -159,6 +273,9 @@ def fetch_source_page(url):
             if response is not None:
                 reason += f" (HTTP {response.status_code})"
                 response.close()
+            summary = fetch_failure_summary(error, calls)
+            if summary:
+                reason += f": {summary}"
             retryable = isinstance(error, (
                 requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError
             ))
@@ -170,7 +287,7 @@ def fetch_source_page(url):
                 f"failed ({reason})"
             )
             if not retryable or attempt == SOURCE_FETCH_ATTEMPTS:
-                message += "; not publishing incomplete scrape results"
+                message += "; skipping this source for this run"
                 _L.error("%s", message)
                 raise SourceFetchError(message) from None
             delay = SOURCE_FETCH_BACKOFF[attempt - 1]
@@ -1011,7 +1128,173 @@ def setup_argparser():
     parser.add_argument(
         "-t", "--token", default=None, help=("GitHub Authentication token to use ")
     )
+    parser.add_argument(
+        "--source-state",
+        dest="source_state",
+        default=None,
+        help=("Per-source fetch history (outage clock) JSON file.\n"
+              "Default: source-state.json next to the output file (data/source-state.json)."),
+    )
+    parser.add_argument(
+        "--outage-alert-hours",
+        dest="outage_alert_hours",
+        type=positive_hours,
+        default=DEFAULT_OUTAGE_ALERT_HOURS,
+        help=("Fail the run (after publishing the partial update) once a source has been\n"
+              "unreachable this many hours since its last successful fetch (default: %(default)s)."),
+    )
     return parser
+
+
+def positive_hours(value):
+    import argparse
+    try:
+        hours = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid hours value: {value!r}") from None
+    if not math.isfinite(hours) or hours <= 0:
+        raise argparse.ArgumentTypeError(f"must be a positive number of hours, got {value!r}")
+    return hours
+
+
+DEFAULT_OUTAGE_ALERT_HOURS = 6.0
+SOURCE_STATE_VERSION = 1
+
+
+def default_source_state_path():
+    """Next to the output file, computed at call time (tests redirect the output path)."""
+    return Path(SHIFTCODESJSONPATH).with_name("source-state.json")
+
+
+def escape_annotation_data(text):
+    """GitHub Actions workflow-command data escaping."""
+    return str(text).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def emit_annotation(level, message):
+    """Log, and on GitHub Actions print a ::warning::/::error:: workflow command.
+
+    Workflow commands must start at column 0 on stdout; _L writes coloured,
+    timestamped lines to stderr, so they are printed separately.
+    """
+    (_L.error if level == "error" else _L.warning)("%s", message)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        print(f"::{level}::{escape_annotation_data(message)}", flush=True)
+
+
+def format_hours(hours):
+    """5.99 -> '5h59m' (rounded down, so it never reads as past the threshold early)."""
+    minutes = int(hours * 60)
+    return f"{minutes // 60}h{minutes % 60:02d}m"
+
+
+def parse_state_time(value):
+    """An ISO timestamp as aware UTC, else None (naive means UTC)."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        # Converting can overflow too (0001-01-01T00:00:00+01:00 parses, then has no UTC year).
+        return parsed.replace(tzinfo=timezone.utc) if parsed.utcoffset() is None else parsed.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None
+
+
+class SourceState:
+    """Per-source fetch history for the outage clock (not part of shiftcodes.json).
+
+    {"version": 1, "sources": {url: {"last_success": iso, "failing_since": iso}}}.
+    Anything missing, unreadable or malformed is "no history" (WARNING), never
+    an immediate alert. Only sources fetched in this run are rewritten.
+    """
+
+    def __init__(self, path, now):
+        self.path = Path(path)
+        self.now = now
+        self.sources = {}
+        self.recorded = False
+        try:
+            with self.path.open("rb") as handle:
+                document = json.load(handle)
+        except FileNotFoundError:
+            _L.warning("No source state at %s; treating every source as having no fetch history", self.path)
+            return
+        except (OSError, ValueError) as error:
+            _L.warning("Unreadable source state %s (%s); treating every source as having no fetch history",
+                       self.path, type(error).__name__)
+            return
+        if (not isinstance(document, dict) or document.get("version") != SOURCE_STATE_VERSION
+                or not isinstance(document.get("sources"), dict)):
+            _L.warning("Unsupported source state shape in %s; treating every source as having no fetch history",
+                       self.path)
+            return
+        self.sources = dict(document["sources"])
+
+    def _history(self, key):
+        """(last_success, failing_since) for a valid entry, else (None, None)."""
+        entry = self.sources.get(key)
+        if entry is None:
+            return None, None
+        fields = {}
+        valid = isinstance(entry, dict)
+        for field in ("last_success", "failing_since"):
+            if valid and field in entry:
+                fields[field] = parse_state_time(entry[field])
+                # A future time (clock skew) would suppress the alert indefinitely.
+                valid = fields[field] is not None and fields[field] <= self.now
+        if not valid:
+            _L.warning("Invalid source state entry for %s; treating it as having no fetch history",
+                       display_source_url(key))
+            return None, None
+        return fields.get("last_success"), fields.get("failing_since")
+
+    def record_success(self, key):
+        self.sources[key] = {"last_success": self.now.isoformat()}
+        self.recorded = True
+
+    def record_failure(self, key):
+        """Record a failed fetch and return the outage start (last success, else first failure)."""
+        last_success, failing_since = self._history(key)
+        failing_since = failing_since or self.now
+        entry = {"failing_since": failing_since.isoformat()}
+        if last_success is not None:
+            entry = {"last_success": last_success.isoformat(), **entry}
+        self.sources[key] = entry
+        self.recorded = True
+        return last_success or failing_since
+
+    def save(self):
+        """Atomic replace; a failed write is logged and never fails the run by itself."""
+        pending = None
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            # mkstemp (not NamedTemporaryFile): a separate writer from the output's.
+            descriptor, name = tempfile.mkstemp(dir=self.path.parent, prefix=f".{self.path.name}.", suffix=".tmp")
+            pending = Path(name)
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                json.dump({"version": SOURCE_STATE_VERSION, "sources": self.sources}, handle, indent=2, sort_keys=True)
+                handle.write("\n")
+            os.replace(pending, self.path)
+            pending = None
+        except OSError as error:
+            _L.error("Could not save source state %s (%s); the outage clock may restart next run",
+                     self.path, type(error).__name__)
+        finally:
+            if pending is not None:
+                pending.unlink(missing_ok=True)
+
+
+def frozen_pairs(previous_codes, url):
+    """(game, code) pairs with ANY published record whose link is exactly this source URL."""
+    return {(entry.get("game"), code) for entry in previous_entries(previous_codes)
+            if entry.get("link") == url and (code := canonical_code(entry.get("code")))}
+
+
+def without_frozen_rows(code_tables, frozen):
+    """Copies of the tables without any current row for a frozen (game, code) pair."""
+    return [[dict(table, codes=[row for row in table.get("codes", [])
+                                if (table.get("game"), canonical_code(row.get("code"))) not in frozen])
+             for table in tables] for tables in code_tables]
 
 
 def merge_candidate_rows(rows):
@@ -1624,9 +1907,21 @@ def run_once(args):
         SHIFTCODESJSONPATH, previous_codes, persist=False
     )
 
-    # Scrape the source webpage into a normalised Dictionary
-    for webpage in webpages:
-        code_tables.append(scrape_codes(webpage))
+    # Fail forward (issue #32): an unrecovered fetch (SourceFetchError) skips only
+    # that source. Parser, layout, catalog and publication errors stay fatal.
+    alert_hours = getattr(args, "outage_alert_hours", None)
+    alert_hours = DEFAULT_OUTAGE_ALERT_HOURS if alert_hours is None else float(alert_hours)
+    if not math.isfinite(alert_hours) or alert_hours <= 0:
+        raise ValueError("outage_alert_hours must be a positive number of hours")
+    now = run_now()
+    state = SourceState(getattr(args, "source_state", None) or default_source_state_path(), now)
+    skipped = []  # (configured source URL, outage start)
+    fetched = 0
+
+    def skip(url):
+        _L.warning("Skipping source %s for this run: unrecovered fetch failure; its published codes stay unchanged",
+                   display_source_url(url))
+        skipped.append((url, state.record_failure(display_source_url(url))))
 
     # Secondary sources are independent containers with their own provenance.
     # Fetch all metadata: using a discovery-only dedup set here would discard
@@ -1636,22 +1931,70 @@ def run_once(args):
         (scrape_ign_bl4_codes, "IGN", "https://www.ign.com/wikis/borderlands-4/Borderlands_4_SHiFT_Codes"),
         (scrape_xsmash_codes, "xsmash", "https://xsmashx88x.github.io/bl4shiftcodes/"),
     ]
-    known_bl4 = {canonical_code(row.get("code")) for tables in code_tables for table in tables
-                 if table.get("game") == "Borderlands 4" for row in table.get("codes", [])}
-    for parse, name, url in secondary_sources:
-        rows = parse(set())
-        observed = {code for row in rows if (code := canonical_code(row.get("code")))}
-        _L.info("%s BL4: %d candidates relative to other sources, %d matching codes retained for metadata merge; not newly published counts",
-                name, len(observed - known_bl4), len(observed & known_bl4))
-        known_bl4.update(observed)
-        scoped_rows = {}
-        for row in rows:
-            scoped_rows.setdefault(row.get("platform", "universal"), []).append(row)
-        code_tables.append([dict(game="Borderlands 4", platform=scope, sourceURL=url,
-                                 archived=datetime.now(timezone.utc), codes=candidates,
-                                 platform_authoritative=True,
-                                 platform_explicit=expanded_platforms(scope) != ("universal",))
-                            for scope, candidates in scoped_rows.items()])
+    try:
+        # Scrape the source webpage into a normalised Dictionary
+        for webpage in webpages:
+            try:
+                tables = scrape_codes(webpage)
+            except SourceFetchError:
+                skip(webpage.get("sourceURL"))
+                continue
+            state.record_success(display_source_url(webpage.get("sourceURL")))
+            fetched += 1
+            code_tables.append(tables)
+
+        known_bl4 = {canonical_code(row.get("code")) for tables in code_tables for table in tables
+                     if table.get("game") == "Borderlands 4" for row in table.get("codes", [])}
+        for parse, name, url in secondary_sources:
+            try:
+                rows = parse(set())
+            except SourceFetchError:
+                skip(url)
+                continue
+            state.record_success(display_source_url(url))
+            fetched += 1
+            observed = {code for row in rows if (code := canonical_code(row.get("code")))}
+            _L.info("%s BL4: %d candidates relative to other sources, %d matching codes retained for metadata merge; not newly published counts",
+                    name, len(observed - known_bl4), len(observed & known_bl4))
+            known_bl4.update(observed)
+            scoped_rows = {}
+            for row in rows:
+                scoped_rows.setdefault(row.get("platform", "universal"), []).append(row)
+            code_tables.append([dict(game="Borderlands 4", platform=scope, sourceURL=url,
+                                     archived=datetime.now(timezone.utc), codes=candidates,
+                                     platform_authoritative=True,
+                                     platform_explicit=expanded_platforms(scope) != ("universal",))
+                                for scope, candidates in scoped_rows.items()])
+    finally:
+        # Outcomes recorded before a fatal parser/layout error are still kept.
+        if state.recorded:
+            state.save()
+
+    if skipped and not fetched:
+        message = (f"All {len(skipped)} sources were unreachable this run; nothing generated, "
+                   "published or written (published data unchanged)")
+        emit_annotation("error", message)
+        raise SourceOutageError(message)
+
+    tripped = []
+    if skipped:
+        frozen = set()
+        for url, started in skipped:
+            pairs = frozen_pairs(previous_codes, url)
+            frozen |= pairs
+            # Every code this source ever supplied keeps its published records unchanged
+            # (no partial rescoping or repair from the remaining sources); it updates
+            # again on the next run that fetches this source.
+            _L.info("Froze %d published game/code pairs linked to skipped source %s",
+                    len(pairs), display_source_url(url))
+            hours = max((now - started).total_seconds(), 0) / 3600
+            if hours >= alert_hours:
+                tripped.append((url, hours))
+            else:
+                emit_annotation("warning", (
+                    f"Source {display_source_url(url)} was unreachable and skipped this run; its published codes "
+                    f"were kept unchanged (unreachable for {format_hours(hours)}, alert at {alert_hours:g}h)"))
+        code_tables = without_frozen_rows(code_tables, frozen)
     # History for merging; previous_codes stays as published, so a cleaned-up
     # placeholder still counts as a semantic change to publish.
     history = without_permanent_expiry_placeholders(previous_codes)
@@ -1787,6 +2130,16 @@ def run_once(args):
     finally:
         if pending is not None:
             pending.unlink(missing_ok=True)
+
+    # The partial update is published and written; now make the outage visible.
+    if tripped:
+        for url, hours in tripped:
+            emit_annotation("error", (
+                f"Source {display_source_url(url)} has been unreachable for {format_hours(hours)} since its last "
+                f"successful fetch (alert at {alert_hours:g}h); published the other sources' updates "
+                "with its codes unchanged"))
+        raise SourceOutageError("%d source(s) unreachable past --outage-alert-hours (%gh): %s" % (
+            len(tripped), alert_hours, ", ".join(display_source_url(url) for url, _ in tripped)))
 
 
 if __name__ == "__main__":

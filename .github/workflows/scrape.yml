@@ -52,6 +52,15 @@ jobs:
               raise SystemExit("Invalid publication baseline; refusing to erase history")
           PY
 
+      # Per-source outage clock (time since each source's last successful fetch);
+      # kept between scheduled runs, never part of the public shiftcodes.json.
+      - name: Restore source fetch state
+        uses: actions/cache/restore@v6
+        with:
+          path: data/source-state.json
+          key: scraper-source-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: scraper-source-state-
+
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
@@ -79,3 +88,11 @@ jobs:
           SCRAPER_ARGS: ${{ secrets.SCRAPER_ARGS }}
         run: |
           python autoshift_scraper.py --user "${SCRAPER_USER}" --repo "${SCRAPER_REPO}" --token "${SCRAPER_TOKEN}" ${SCRAPER_ARGS}
+
+      # Saved even when the run fails (an outage alert is a failed run).
+      - name: Save source fetch state
+        if: always() && hashFiles('data/source-state.json') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: data/source-state.json
+          key: scraper-source-state-${{ github.run_id }}-${{ github.run_attempt }}
