@@ -1194,9 +1194,10 @@ def parse_state_time(value):
         return None
     try:
         parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        # Converting can overflow too (0001-01-01T00:00:00+01:00 parses, then has no UTC year).
+        return parsed.replace(tzinfo=timezone.utc) if parsed.utcoffset() is None else parsed.astimezone(timezone.utc)
     except (ValueError, OverflowError):
         return None
-    return parsed.replace(tzinfo=timezone.utc) if parsed.utcoffset() is None else parsed.astimezone(timezone.utc)
 
 
 class SourceState:

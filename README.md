@@ -81,7 +81,10 @@ that lists it under a different platform or reward) must not rescope, re-expire 
 repair it, and an audited platform repair must not fire, while its main source is
 missing. Updates for frozen pairs wait for the next run that fetches the source.
 The one change still allowed is time-based expiry: a carried record whose concrete
-expiry date has passed is marked expired, as for any carried record. Codes that are
+expiry date has passed is marked expired, as for any carried record. (Frozen records
+go through the same carry-forward step as any code no source lists, so its existing
+history clean-ups, such as reading an xsmash 2030 placeholder as `Unknown`, apply
+too; for files this scraper wrote they change nothing else.) Codes that are
 not in published history publish normally, and pairs whose history links only to
 sources that were fetched update normally. A run that fetches every source produces
 the same output as before.

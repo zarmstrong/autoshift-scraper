@@ -183,6 +183,24 @@ def test_unreachable_mentalmars_bl4_page_keeps_its_records_and_publishes_other_s
     assert capsys.readouterr().out == ""  # not on GitHub Actions: no workflow commands
 
 
+def test_frozen_record_past_its_own_date_is_marked_expired(monkeypatch, tmp_path):
+    """Frozen records go through carry-forward (the path the issue names), so the one
+    change allowed is the record's own concrete date passing; no source evidence applies."""
+    baseline = previous(
+        rec(K_MM, BL4, "universal", MM[BL4], reward="MentalMars Reward", expires="2026-12-20"),
+        rec(K_SHARED, BL4, "universal", MM[BL4], reward="Still Active", expires="2027-01-31"),
+    )
+    run = setup_run(monkeypatch, tmp_path, baseline, down={MM[BL4]}, when=T, pages={
+        # A secondary still lists both as active with other rewards: ignored for frozen pairs.
+        POLYGON: list_page("polygon", [(K_MM, "Polygon Reward"), (K_SHARED, "Polygon Shared")]),
+    })
+    scraper.main(run.args)
+    records = {record["code"]: record for record in published(run)}
+    assert records[K_MM] == dict(baseline[0]["codes"][0], expired=True)
+    assert records[K_SHARED] == baseline[0]["codes"][1]
+    assert len(records) == 2
+
+
 def test_unreachable_secondary_keeps_its_records_while_mentalmars_updates(monkeypatch, tmp_path):
     baseline = previous(
         rec(K_IGN, BL4, "universal", IGN, reward="IGN Reward"),
@@ -359,13 +377,16 @@ STALE = {"last_success": at(-240), "failing_since": at(-200)}  # would trip if i
 
 
 @pytest.mark.parametrize("damage", ["missing", "non-json", "list", "sources-list", "wrong-version", "entry-not-dict",
-                                    "bad-timestamp", "future-timestamp", "future-failing-since"])
+                                    "bad-timestamp", "overflow-timestamp", "future-timestamp",
+                                    "future-failing-since"])
 def test_unusable_state_counts_as_no_history(monkeypatch, tmp_path, caplog, damage):
     path = tmp_path / "data" / "source-state.json"
     path.parent.mkdir()
     entry = {
         "entry-not-dict": "garbage",
         "bad-timestamp": {"last_success": "yesterday-ish", "failing_since": at(-200)},
+        # Parses, but converting to UTC overflows (year 0): must not abort the run.
+        "overflow-timestamp": {"last_success": "0001-01-01T00:00:00+01:00", "failing_since": at(-200)},
         "future-timestamp": {"last_success": at(24)},
         "future-failing-since": {"failing_since": at(1)},
     }.get(damage, STALE)
