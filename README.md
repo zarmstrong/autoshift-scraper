@@ -415,9 +415,11 @@ publication credentials are needed.
   older candidate against a newer SHA. Read/decode/validation failures, including
   `[]`, abort before sources or local writes. Missing PyGithub also stops before
   scraping, fails the run (nonzero exit) and leaves local history untouched. Failed updates preserve local history.
-  The workflow also rejects failed downloads and invalid downloaded JSON rather than
-  silently erasing history. Only no-credential local runs use local history, and can
-  bootstrap missing/invalid history with a warning.
+  The workflow retries a brief outage of its own baseline download (timeouts, refused
+  connections, HTTP 408/429/500/502/503/504) up to four times within three minutes,
+  then rejects failed downloads and invalid downloaded JSON rather than silently erasing
+  history. Only no-credential local runs use local history, and can bootstrap
+  missing/invalid history with a warning.
 
 The GitHub schedule is **hourly at minute 40 UTC** (`40 * * * *`), not every 40
 minutes. GitHub may delay scheduled starts. The host cron schedule is unchanged;

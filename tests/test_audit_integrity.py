@@ -1,6 +1,7 @@
 """Offline regressions from the December 2026 source audit (minimal excerpts)."""
 import copy
 import errno
+import itertools
 import json
 import os
 import re
@@ -1303,26 +1304,95 @@ def test_publish_requires_valid_remote_history_even_if_local_history_is_invalid(
     assert output.read_text() == content if content is not None else not output.exists()
 
 
-@pytest.mark.parametrize("download", ["failure", "malformed", "empty-array"])
-def test_workflow_baseline_failure_is_fail_closed(tmp_path, download):
-    import os
-    import re
-    import subprocess
+def workflow_baseline_script():
     workflow = (Path(__file__).parents[1] / ".github/workflows/scrape.yml").read_text()
     block = workflow.split("      - name: Ensure data/shiftcodes.json is present for scraper\n", 1)[1].split("      - name:", 1)[0]
     run = block.split("        run: |\n", 1)[1]
-    script = "\n".join(line[10:] for line in run.splitlines())
-    script = re.sub(r"\$\{\{.*?\}\}", "unused", script)
+    # The block scalar ends at the first less-indented line (e.g. a comment above the next step).
+    lines = itertools.takewhile(lambda line: not line.strip() or line.startswith(" " * 10), run.splitlines())
+    script = "\n".join(line[10:] for line in lines)
+    return workflow, re.sub(r"\$\{\{.*?\}\}", "unused", script)
+
+
+@pytest.mark.parametrize("download", ["failure", "no-file", "malformed", "empty-array"])
+def test_workflow_baseline_failure_is_fail_closed(tmp_path, download):
+    import subprocess
+    workflow, script = workflow_baseline_script()
     bindir = tmp_path / "bin"
     bindir.mkdir()
     stub = bindir / "curl"
     payload = "not json" if download == "malformed" else "[]"
-    stub.write_text("#!/bin/sh\n" + ("exit 22\n" if download == "failure" else f"printf '%s' '{payload}' > data/shiftcodes.json\n"))
+    # "no-file": curl 8.18 exits 0 without writing anything when Retry-After exceeds --retry-max-time.
+    behaviour = {"failure": "exit 22\n", "no-file": "exit 0\n"}.get(
+        download, f"printf '%s' '{payload}' > data/shiftcodes.json\n")
+    stub.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > curl-args\n" + behaviour)
     stub.chmod(0o755)
     result = subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path,
                             env=dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ["PATH"]), capture_output=True, text=True)
     assert result.returncode != 0, result.stdout + result.stderr
+    if download in ("failure", "no-file"):
+        assert "refusing to erase history" in result.stdout
+        assert "Downloaded" not in result.stdout
     assert '40 * * * *' in workflow
+    # Retries stay bounded in count and time.
+    args = (tmp_path / "curl-args").read_text().splitlines()
+    assert args[args.index("--retry") + 1] == "4"
+    assert args[args.index("--retry-max-time") + 1] == "180"
+    assert args[args.index("--connect-timeout") + 1] == "10"
+    assert args[args.index("--max-time") + 1] == "30"
+    assert "--retry-connrefused" in args
+
+
+@pytest.mark.parametrize("statuses, retry_after, succeeds, requests_made", [
+    ([503, 200], None, True, 2),  # issue #34: one brief 503 must not cost the hourly run
+    ([503, 200], "3600", False, 1),  # a wait beyond --retry-max-time fails now instead of hanging the job
+    ([404, 200], None, False, 1),  # a missing baseline is permanent: no retry, fail closed
+])
+def test_workflow_baseline_download_retries_only_transient_errors(tmp_path, statuses, retry_after, succeeds, requests_made):
+    """Runs the workflow step with the real curl against a local server."""
+    import shutil
+    import subprocess
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    if shutil.which("curl") is None:
+        pytest.skip("curl is not installed")
+    baseline = json.dumps(previous(row())).encode()
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            status = statuses[min(len(seen), len(statuses) - 1)]
+            seen.append(self.path)
+            body = baseline if status == 200 else b"error"
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            if retry_after and status != 200:
+                self.send_header("Retry-After", retry_after)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    _, script = workflow_baseline_script()
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    host = "https://raw.githubusercontent.com"
+    assert host in script
+    script = script.replace(host, f"http://127.0.0.1:{server.server_port}")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        result = subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, timeout=60,
+                                env=dict(os.environ, NO_PROXY="*", no_proxy="*"), capture_output=True, text=True)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert (result.returncode == 0) is succeeds, result.stdout + result.stderr
+    assert seen == ["/unused/unused/refs/heads/main/shiftcodes.json"] * requests_made
+    output = tmp_path / "data/shiftcodes.json"
+    if succeeds:
+        assert output.read_bytes() == baseline
+    else:
+        assert "refusing to erase history" in result.stdout
 
 
 @pytest.mark.parametrize("parser", ["scrape_ign_bl4_codes", "scrape_xsmash_codes"])
