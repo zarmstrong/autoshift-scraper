@@ -32,8 +32,9 @@ jobs:
             # attempt to download the file from the repo's main branch raw URL
             RAW_URL="https://raw.githubusercontent.com/${{ secrets.SCRAPER_USER }}/${{ secrets.SCRAPER_REPO }}/refs/heads/main/shiftcodes.json"
             echo "shiftcodes.json not present in checkout; attempting to download from $RAW_URL"
-            # Retry brief outages (timeouts, 408/429/5xx) with 1, 2, 4, 8 s waits; a 404 fails at once.
-            if curl -fsSL --retry 4 --retry-connrefused --connect-timeout 10 --max-time 30 \
+            # Retry brief outages (timeouts, refused connections, HTTP 408/429/500/502/503/504) after
+            # 1, 2, 4, 8 s, or later if Retry-After asks, within --retry-max-time; a 404 fails at once.
+            if curl -fsSL --retry 4 --retry-connrefused --retry-max-time 180 --connect-timeout 10 --max-time 30 \
                  "$RAW_URL" -o data/shiftcodes.json; then
               echo "Downloaded shiftcodes.json to data/shiftcodes.json"
             else

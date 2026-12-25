@@ -1332,16 +1332,18 @@ def test_workflow_baseline_failure_is_fail_closed(tmp_path, download):
     # Retries stay bounded in count and time.
     args = (tmp_path / "curl-args").read_text().splitlines()
     assert args[args.index("--retry") + 1] == "4"
+    assert args[args.index("--retry-max-time") + 1] == "180"
     assert args[args.index("--connect-timeout") + 1] == "10"
     assert args[args.index("--max-time") + 1] == "30"
     assert "--retry-connrefused" in args
 
 
-@pytest.mark.parametrize("statuses, succeeds, requests_made", [
-    ([503, 200], True, 2),  # issue #34: one brief 503 must not cost the hourly run
-    ([404, 200], False, 1),  # a missing baseline is permanent: no retry, fail closed
+@pytest.mark.parametrize("statuses, retry_after, succeeds, requests_made", [
+    ([503, 200], None, True, 2),  # issue #34: one brief 503 must not cost the hourly run
+    ([503, 200], "3600", False, 1),  # a wait beyond --retry-max-time fails now instead of hanging the job
+    ([404, 200], None, False, 1),  # a missing baseline is permanent: no retry, fail closed
 ])
-def test_workflow_baseline_download_retries_only_transient_errors(tmp_path, statuses, succeeds, requests_made):
+def test_workflow_baseline_download_retries_only_transient_errors(tmp_path, statuses, retry_after, succeeds, requests_made):
     """Runs the workflow step with the real curl against a local server."""
     import shutil
     import subprocess
@@ -1359,6 +1361,8 @@ def test_workflow_baseline_download_retries_only_transient_errors(tmp_path, stat
             body = baseline if status == 200 else b"error"
             self.send_response(status)
             self.send_header("Content-Length", str(len(body)))
+            if retry_after and status != 200:
+                self.send_header("Retry-After", retry_after)
             self.end_headers()
             self.wfile.write(body)
 
