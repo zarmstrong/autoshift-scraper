@@ -1334,9 +1334,10 @@ def test_workflow_baseline_failure_is_fail_closed(tmp_path, download):
         assert "refusing to erase history" in result.stdout
         assert "Downloaded" not in result.stdout
     assert '40 * * * *' in workflow
-    # Retries stay bounded in count and time.
+    # Retries stay bounded in count and time. Seven wait 1+2+...+64 = 127 s (issue #36); an eighth
+    # would add 128 s, because curl checks --retry-max-time before a wait, not after it.
     args = (tmp_path / "curl-args").read_text().splitlines()
-    assert args[args.index("--retry") + 1] == "4"
+    assert args[args.index("--retry") + 1] == "7"
     assert args[args.index("--retry-max-time") + 1] == "180"
     assert args[args.index("--connect-timeout") + 1] == "10"
     assert args[args.index("--max-time") + 1] == "30"
@@ -1345,6 +1346,10 @@ def test_workflow_baseline_failure_is_fail_closed(tmp_path, download):
 
 @pytest.mark.parametrize("statuses, retry_after, succeeds, requests_made", [
     ([503, 200], None, True, 2),  # issue #34: one brief 503 must not cost the hourly run
+    # Issue #36: a longer 503 spell. "Retry-After: 1" replaces curl's doubling waits, so all seven
+    # retries take 7 s here instead of 127 s.
+    ([503] * 7 + [200], "1", True, 8),
+    ([503], "1", False, 8),  # an outage that outlasts the retries still fails closed
     ([503, 200], "3600", False, 1),  # a wait beyond --retry-max-time fails now instead of hanging the job
     ([404, 200], None, False, 1),  # a missing baseline is permanent: no retry, fail closed
 ])
