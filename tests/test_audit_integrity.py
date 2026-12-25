@@ -1314,7 +1314,7 @@ def workflow_baseline_script():
     return workflow, re.sub(r"\$\{\{.*?\}\}", "unused", script)
 
 
-@pytest.mark.parametrize("download", ["failure", "malformed", "empty-array"])
+@pytest.mark.parametrize("download", ["failure", "no-file", "malformed", "empty-array"])
 def test_workflow_baseline_failure_is_fail_closed(tmp_path, download):
     import subprocess
     workflow, script = workflow_baseline_script()
@@ -1322,12 +1322,17 @@ def test_workflow_baseline_failure_is_fail_closed(tmp_path, download):
     bindir.mkdir()
     stub = bindir / "curl"
     payload = "not json" if download == "malformed" else "[]"
-    stub.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > curl-args\n" + (
-        "exit 22\n" if download == "failure" else f"printf '%s' '{payload}' > data/shiftcodes.json\n"))
+    # "no-file": curl 8.18 exits 0 without writing anything when Retry-After exceeds --retry-max-time.
+    behaviour = {"failure": "exit 22\n", "no-file": "exit 0\n"}.get(
+        download, f"printf '%s' '{payload}' > data/shiftcodes.json\n")
+    stub.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > curl-args\n" + behaviour)
     stub.chmod(0o755)
     result = subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path,
                             env=dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ["PATH"]), capture_output=True, text=True)
     assert result.returncode != 0, result.stdout + result.stderr
+    if download in ("failure", "no-file"):
+        assert "refusing to erase history" in result.stdout
+        assert "Downloaded" not in result.stdout
     assert '40 * * * *' in workflow
     # Retries stay bounded in count and time.
     args = (tmp_path / "curl-args").read_text().splitlines()
