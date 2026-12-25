@@ -32,7 +32,9 @@ jobs:
             # attempt to download the file from the repo's main branch raw URL
             RAW_URL="https://raw.githubusercontent.com/${{ secrets.SCRAPER_USER }}/${{ secrets.SCRAPER_REPO }}/refs/heads/main/shiftcodes.json"
             echo "shiftcodes.json not present in checkout; attempting to download from $RAW_URL"
-            if curl -fsSL "$RAW_URL" -o data/shiftcodes.json; then
+            # Retry brief outages (timeouts, 408/429/5xx) with 1, 2, 4, 8 s waits; a 404 fails at once.
+            if curl -fsSL --retry 4 --retry-connrefused --connect-timeout 10 --max-time 30 \
+                 "$RAW_URL" -o data/shiftcodes.json; then
               echo "Downloaded shiftcodes.json to data/shiftcodes.json"
             else
               echo "::error::Failed to download publication baseline; refusing to erase history"
